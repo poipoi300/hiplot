@@ -14,7 +14,6 @@ import style from "./resizable.module.css";
 interface ResizableHProps {
   initialHeight: number;
   onResize: (height: number, width: number) => void;
-  borderSize: number;
   minHeight: number;
   children?: React.ReactNode;
 
@@ -30,6 +29,7 @@ interface ResizableHState {
 
 export class ResizableH extends React.Component<ResizableHProps, ResizableHState> {
   div_ref = React.createRef<HTMLDivElement>();
+  /** Where the pointer dragging the bottom edge was last; null while none does. */
   m_pos: number | null = null;
 
   constructor(props: ResizableHProps) {
@@ -42,22 +42,11 @@ export class ResizableH extends React.Component<ResizableHProps, ResizableHState
     };
   }
   static defaultProps = {
-    borderSize: 4,
     minHeight: 100,
   };
   componentDidMount() {
-    const element = mounted(this.div_ref);
-    const div = $(element);
-    div.on("mousedown", (e) => {
-      if (e.offsetY > (div.height() ?? 0) - this.props.borderSize) {
-        this.m_pos = e.clientY;
-        document.addEventListener("mousemove", this.onMouseMove, false);
-      }
-    });
-
-    document.addEventListener("mouseup", this.onMouseUp);
     $(window).on("resize", this.onWindowResize);
-    const parent = element.parentElement;
+    const parent = mounted(this.div_ref).parentElement;
     if (parent === null) {
       throw new Error("ResizableH must be mounted inside a parent element");
     }
@@ -69,10 +58,12 @@ export class ResizableH extends React.Component<ResizableHProps, ResizableHState
     }
   }
   componentWillUnmount() {
-    document.removeEventListener("mousemove", this.onMouseMove, false);
-    document.removeEventListener("mouseup", this.onMouseUp);
     $(window).off("resize", this.onWindowResize);
     this.onWindowResize.cancel();
+  }
+  /** Gives the plot another height, as if its edge had been dragged there. */
+  setHeight(height: number): void {
+    this.setState({ height, internalHeight: height, removing: false });
   }
   render() {
     return (
@@ -82,10 +73,25 @@ export class ResizableH extends React.Component<ResizableHProps, ResizableHState
         className={`${style.resizableH} ${this.state.removing ? style.pendingDelete : ""}`}
       >
         {this.props.children}
+        <div
+          className={style.handle}
+          data-testid="resize-handle"
+          onPointerDown={this.onPointerDown}
+          onPointerMove={this.onPointerMove}
+          onPointerUp={this.onPointerUp}
+          onPointerCancel={this.onPointerCancel}
+        />
       </div>
     );
   }
-  onMouseMove = (e: MouseEvent): void => {
+  onPointerDown = (e: React.PointerEvent<HTMLDivElement>): void => {
+    if (e.button !== 0) {
+      return;
+    }
+    this.m_pos = e.clientY;
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  onPointerMove = (e: React.PointerEvent<HTMLDivElement>): void => {
     if (this.m_pos === null) {
       return;
     }
@@ -100,12 +106,15 @@ export class ResizableH extends React.Component<ResizableHProps, ResizableHState
       });
     }
   };
-  onMouseUp = (_e: MouseEvent): void => {
+  onPointerCancel = (): void => {
+    this.m_pos = null;
+    this.setState({ removing: false });
+  };
+  onPointerUp = (): void => {
     if (this.m_pos === null) {
       return;
     }
     this.m_pos = null;
-    document.removeEventListener("mousemove", this.onMouseMove, false);
     if (this.props.onRemove && this.state.removing) {
       this.props.onRemove();
     }
