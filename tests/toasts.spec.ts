@@ -121,7 +121,17 @@ for (const { width, theme } of [
   }) => {
     await page.setViewportSize({ width, height: 600 });
     await load(page);
-    await page.getByRole("button", { name: theme, exact: true }).click();
+    const choice = page.getByRole("button", { name: theme, exact: true });
+    const more = page.getByTestId("more-button");
+    // A phone's header keeps the theme in its menu.
+    await expect(choice.or(more)).toBeVisible();
+    if (await more.isVisible()) {
+      await more.click();
+      await choice.click();
+      await more.click();
+    } else {
+      await choice.click();
+    }
     await page.evaluate(() => {
       const instance = (window as unknown as ToastWindow).hiplot_last_instance;
       for (let index = 0; index < 12; index++) {
