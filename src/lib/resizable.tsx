@@ -5,7 +5,6 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-import $ from "jquery";
 import React from "react";
 import _ from "underscore";
 import { mounted } from "./refs";
@@ -23,21 +22,23 @@ interface ResizableHProps {
 interface ResizableHState {
   height: number;
   width: number;
-  internalHeight: number;
   removing: boolean;
 }
 
 export class ResizableH extends React.Component<ResizableHProps, ResizableHState> {
   div_ref = React.createRef<HTMLDivElement>();
-  /** Where the pointer dragging the bottom edge was last; null while none does. */
-  m_pos: number | null = null;
+  /**
+   * The pointer dragging the bottom edge, and the height it left below the
+   * plot's top, which may be less than the plot takes; null while none does.
+   */
+  private drag: { pointerId: number; y: number; height: number } | null = null;
+  private widthObserver: ResizeObserver | null = null;
 
   constructor(props: ResizableHProps) {
     super(props);
     this.state = {
       width: 0,
       height: this.props.initialHeight,
-      internalHeight: this.props.initialHeight,
       removing: false,
     };
   }
@@ -45,12 +46,11 @@ export class ResizableH extends React.Component<ResizableHProps, ResizableHState
     minHeight: 100,
   };
   componentDidMount() {
-    $(window).on("resize", this.onWindowResize);
-    const parent = mounted(this.div_ref).parentElement;
-    if (parent === null) {
-      throw new Error("ResizableH must be mounted inside a parent element");
-    }
-    this.setState({ width: parent.offsetWidth });
+    const frame = mounted(this.div_ref);
+    this.setState({ width: frame.offsetWidth });
+    // The page may resize the plot's column without resizing its window.
+    this.widthObserver = new ResizeObserver(this.followWidth);
+    this.widthObserver.observe(frame);
   }
   componentDidUpdate(_prevProps: Readonly<ResizableHProps>, prevState: Readonly<ResizableHState>) {
     if (prevState.height !== this.state.height || prevState.width !== this.state.width) {
@@ -58,12 +58,12 @@ export class ResizableH extends React.Component<ResizableHProps, ResizableHState
     }
   }
   componentWillUnmount() {
-    $(window).off("resize", this.onWindowResize);
-    this.onWindowResize.cancel();
+    this.widthObserver?.disconnect();
+    this.followWidth.cancel();
   }
   /** Gives the plot another height, as if its edge had been dragged there. */
   setHeight(height: number): void {
-    this.setState({ height, internalHeight: height, removing: false });
+    this.setState({ height, removing: false });
   }
   render() {
     return (
@@ -85,43 +85,49 @@ export class ResizableH extends React.Component<ResizableHProps, ResizableHState
     );
   }
   onPointerDown = (e: React.PointerEvent<HTMLDivElement>): void => {
-    if (e.button !== 0) {
+    if (e.button !== 0 || this.drag !== null) {
       return;
     }
-    this.m_pos = e.clientY;
+    this.drag = { pointerId: e.pointerId, y: e.clientY, height: this.state.height };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
   onPointerMove = (e: React.PointerEvent<HTMLDivElement>): void => {
-    if (this.m_pos === null) {
+    if (this.drag?.pointerId !== e.pointerId) {
       return;
     }
-    const dy = e.clientY - this.m_pos;
-    this.m_pos = e.clientY;
-    if (dy !== 0) {
-      const internalHeight = this.state.internalHeight + dy;
-      this.setState({
-        height: Math.max(this.props.minHeight, internalHeight),
-        internalHeight: internalHeight,
-        removing: this.props.onRemove !== undefined && internalHeight < this.props.minHeight,
-      });
+    this.drag.height += e.clientY - this.drag.y;
+    this.drag.y = e.clientY;
+    this.setState({
+      height: Math.max(this.props.minHeight, this.drag.height),
+      removing: this.draggedShut(this.drag),
+    });
+  };
+  onPointerCancel = (e: React.PointerEvent<HTMLDivElement>): void => {
+    if (this.drag?.pointerId === e.pointerId) {
+      this.drag = null;
+      this.setState({ removing: false });
     }
   };
-  onPointerCancel = (): void => {
-    this.m_pos = null;
+  onPointerUp = (e: React.PointerEvent<HTMLDivElement>): void => {
+    if (this.drag?.pointerId !== e.pointerId) {
+      return;
+    }
+    const shut = this.draggedShut(this.drag);
+    this.drag = null;
     this.setState({ removing: false });
-  };
-  onPointerUp = (): void => {
-    if (this.m_pos === null) {
-      return;
-    }
-    this.m_pos = null;
-    if (this.props.onRemove && this.state.removing) {
-      this.props.onRemove();
+    if (shut) {
+      this.props.onRemove?.();
     }
   };
-  onWindowResize = _.debounce(() => {
-    if (this.div_ref.current) {
-      this.setState({ width: this.div_ref.current.offsetWidth });
+  /** Whether letting go would close the plot. */
+  private draggedShut({ height }: { height: number }): boolean {
+    return this.props.onRemove !== undefined && height < this.props.minHeight;
+  }
+  private followWidth = _.debounce((): void => {
+    const width = this.div_ref.current?.offsetWidth;
+    // A hidden plot has no width: it keeps the layout it will show again.
+    if (width !== undefined && width > 0 && width !== this.state.width) {
+      this.setState({ width });
     }
   }, 100);
 }
