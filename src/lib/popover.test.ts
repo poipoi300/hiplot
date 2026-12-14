@@ -32,3 +32,14 @@ test("a panel stays below while that side has the room it needs or the most room
   const short = { top: 60, bottom: 88, left: 0, right: 10 };
   expect(panelPlacement(short, { width: 1000, height: 300 }, "start").top).toBe(94);
 });
+
+test("on a phone a panel spans the screen, wherever its button is", () => {
+  const button = { top: 100, bottom: 140, left: 300, right: 380 };
+  expect(panelPlacement(button, { width: 390, height: 800 }, "end")).toEqual({
+    top: 146,
+    maxHeight: 800 - 140 - 6 - 8,
+    left: 8,
+    right: 8,
+    maxWidth: "none",
+  });
+});

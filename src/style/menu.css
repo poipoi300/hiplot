@@ -51,3 +51,9 @@
 :is(.hip_thm--light, .hip_thm--dark) .dropdown-menu.context-menu .dropdown-divider {
   margin: 5px 4px;
 }
+@media (pointer: coarse) {
+  :is(.hip_thm--light, .hip_thm--dark) .dropdown-menu.context-menu .dropdown-item {
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+}

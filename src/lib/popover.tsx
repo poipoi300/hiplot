@@ -35,6 +35,8 @@ export interface PanelPlacement {
   bottom?: number;
   left?: number;
   right?: number;
+  /** "none" for a panel as wide as its viewport. */
+  maxWidth?: "none";
   maxHeight: number;
 }
 
@@ -42,6 +44,8 @@ export interface PanelPlacement {
 const PANEL_GAP_PIXELS = 6;
 /** Room kept between the panel and the viewport's edge. */
 const VIEWPORT_MARGIN_PIXELS = 8;
+/** In a viewport narrower than this a panel takes its whole width. */
+const FULL_WIDTH_VIEWPORT_PIXELS = 480;
 /** Below the button is preferred while it has at least this much room. */
 const PREFERRED_ROOM_PIXELS = 320;
 
@@ -57,7 +61,11 @@ export function panelPlacement(
   const below = viewport.height - button.bottom - PANEL_GAP_PIXELS - VIEWPORT_MARGIN_PIXELS;
   const above = button.top - PANEL_GAP_PIXELS - VIEWPORT_MARGIN_PIXELS;
   const horizontal =
-    align === "end" ? { right: viewport.width - button.right } : { left: button.left };
+    viewport.width < FULL_WIDTH_VIEWPORT_PIXELS
+      ? { left: VIEWPORT_MARGIN_PIXELS, right: VIEWPORT_MARGIN_PIXELS, maxWidth: "none" as const }
+      : align === "end"
+        ? { right: viewport.width - button.right }
+        : { left: button.left };
   if (below >= PREFERRED_ROOM_PIXELS || below >= above) {
     return { top: button.bottom + PANEL_GAP_PIXELS, maxHeight: below, ...horizontal };
   }
@@ -73,7 +81,7 @@ export function panelPlacement(
  * viewport. The panel is fixed to the viewport, so a toolbar that clips its
  * content (the header row) cannot clip it. It closes on Escape (focus
  * returns to the button), on a pointer press outside it, when the page
- * scrolls or resizes under it, and from its content.
+ * scrolls or changes width under it, and from its content.
  */
 export function Popover({
   trigger,
@@ -136,7 +144,13 @@ export function Popover({
       }
       setPlacement(null);
     };
-    const onResize = (): void => setPlacement(null);
+    // A phone's keyboard, opened by a field in the panel, only takes height.
+    const width = window.innerWidth;
+    const onResize = (): void => {
+      if (window.innerWidth !== width) {
+        setPlacement(null);
+      }
+    };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
     window.addEventListener("scroll", onScroll, true);
