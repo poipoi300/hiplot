@@ -139,6 +139,9 @@ function brushRectangle(selection: d3.BrushSelection): [[number, number], [numbe
   return [first, second];
 }
 
+/** A finger's drag lower than this is a line, not a box: it zooms the x axis alone. */
+const FLAT_DRAG_PIXELS = 24;
+
 /** Room left of the y tick labels, and their offsets from the axis line. */
 const Y_LABEL_PADDING = 8;
 const Y_AXIS_OFFSET = 10;
@@ -314,7 +317,7 @@ export class PlotXY extends React.Component<PlotXYProps, PlotXYState> {
     }, me);
     const div = d3.select(mounted(this.root_ref));
     const svg = div.select<SVGSVGElement>("svg");
-    const scrollGate = new ScrollGate(mounted(me.root_ref));
+    const scrollGate = new ScrollGate();
     let currently_displayed: DisplayedPoint[] = [];
     let zoom_brush: d3.BrushBehavior<unknown>;
 
@@ -461,11 +464,14 @@ export class PlotXY extends React.Component<PlotXYProps, PlotXYState> {
         svg.selectAll<SVGTextElement, unknown>(".axis_render .tick text").nodes(),
       );
       svg
-        .append("g")
+        .append<SVGGElement>("g")
         .attr("class", "brush")
         .call(zoom_brush)
         // d3 keeps every touch to itself; up and down scroll the page (see ScrollGate).
-        .style("touch-action", "pan-y pinch-zoom");
+        .style("touch-action", "pan-y pinch-zoom")
+        .each(function (this: SVGGElement) {
+          scrollGate.guard(this);
+        });
     }
     function recompute_scale(force: boolean = false) {
       if (!force && !me.isEnabled()) {
@@ -597,33 +603,59 @@ export class PlotXY extends React.Component<PlotXYProps, PlotXYState> {
       zoomed.domain([current.invert(pixelStart), current.invert(pixelEnd)]);
       return zoomed;
     }
+    /** The pixels a finger zooms the x axis to, when its drag was too flat to mean a box. */
+    function flatDrag(selection: d3.BrushSelection | null): [number, number] | null {
+      const { dragged } = scrollGate;
+      if (dragged === null) {
+        return null;
+      }
+      if (selection !== null) {
+        const [[, top], [, bottom]] = brushRectangle(selection);
+        if (bottom - top >= FLAT_DRAG_PIXELS) {
+          return null;
+        }
+      }
+      const { left } = mounted(me.root_ref).getBoundingClientRect();
+      const inPlot = (clientX: number): number =>
+        Math.max(margin.left, Math.min(me.state.width - margin.right, clientX - left));
+      const [from, to] = [inPlot(dragged.from), inPlot(dragged.to)];
+      return [Math.min(from, to), Math.max(from, to)];
+    }
+    /** Whether a span of pixels holds enough of an axis to zoom to. */
+    const zoomable = ([left, right]: [number, number]): boolean => right - left >= 1;
     function brushended(event: d3.D3BrushEvent<unknown>) {
-      if (scrollGate.scrolled && event.sourceEvent?.type.startsWith("touch")) {
+      const byFinger = event.sourceEvent?.type.startsWith("touch") === true;
+      // A touch the browser took zooms nothing; the brush it drew goes.
+      if (event.sourceEvent?.type === "touchcancel") {
+        redraw_axis();
         return;
       }
-      if (event.selection === null) {
-        if (x_scale === x_scale_orig && y_scale === y_scale_orig) {
+      if (byFinger && scrollGate.scrolled) {
+        return;
+      }
+      const axes = me.requireAxes();
+      const zoom_x = (left: number, right: number): void => {
+        const range = [margin.left, me.state.width - margin.right] as const;
+        x_scale = zoomed_scale(x_scale, axes.x, range, left, right);
+      };
+      const { selection } = event;
+      const flat = byFinger ? flatDrag(selection) : null;
+      if (flat !== null) {
+        // A finger back where it set out has picked nothing to zoom to.
+        if (!zoomable(flat)) {
           return;
         }
+        zoom_x(...flat);
+      } else if (selection !== null) {
+        const [[left, top], [right, bottom]] = brushRectangle(selection);
+        zoom_x(left, right);
+        const range = [me.state.height - margin.bottom, margin.top] as const;
+        y_scale = zoomed_scale(y_scale, axes.y, range, bottom, top);
+      } else if (x_scale !== x_scale_orig || y_scale !== y_scale_orig) {
         x_scale = x_scale_orig;
         y_scale = y_scale_orig;
       } else {
-        const axes = me.requireAxes();
-        const [[left, top], [right, bottom]] = brushRectangle(event.selection);
-        x_scale = zoomed_scale(
-          x_scale,
-          axes.x,
-          [margin.left, me.state.width - margin.right],
-          left,
-          right,
-        );
-        y_scale = zoomed_scale(
-          y_scale,
-          axes.y,
-          [me.state.height - margin.bottom, margin.top],
-          bottom,
-          top,
-        );
+        return;
       }
       redraw_axis_and_rerender();
     }

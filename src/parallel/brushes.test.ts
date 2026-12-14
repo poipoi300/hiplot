@@ -15,12 +15,19 @@ import {
   MOUSE_EDGE_REACH,
   mergeBrushes,
   pixelInterval,
+  resizedInterval,
   savedBrushFor,
   savedBrushIntervals,
   savedBrushOf,
   TOUCH_EDGE_REACH,
 } from "./brushes";
-import { categoryTagTexts, type PlacedTag, placeBrushTags, type TagMetrics } from "./brushtags";
+import {
+  categoryTagTexts,
+  type PlacedTag,
+  placeBrushTags,
+  type TaggedSpan,
+  type TagMetrics,
+} from "./brushtags";
 
 const brush = (id: number, start: number, end: number): AxisBrush => ({ id, start, end });
 
@@ -219,6 +226,27 @@ describe("brushes saved in values", () => {
     expect(coversWholeAxis(everyCategory)).toBe(true);
   });
 
+  test("a brush covers the same values after an axis with an outlier band changes length", () => {
+    const scale = numeric([...tenths, "nan"]);
+    expect(scale.hasOutlierBand).toBe(true);
+    const ends = (length: number, { start, end }: AxisInterval): number[] => {
+      scale.range([length, 0]);
+      return [start, end].map((position) => scale.invert(length * (1 - position)));
+    };
+    for (const interval of [
+      { start: 0, end: 0.7 },
+      { start: 0.5, end: 1 },
+    ]) {
+      const before = ends(350, interval);
+      const after = ends(600, resizedInterval(interval, 350, 600));
+      expect(after[0]).toBeCloseTo(before[0], 8);
+      expect(after[1]).toBeCloseTo(before[1], 8);
+    }
+    // The band itself keeps its size, and so does a brush's part of it.
+    const inBand = resizedInterval({ start: 0.5, end: 1 - 15 / 350 }, 350, 600);
+    expect(600 * (1 - inBand.end)).toBeCloseTo(15, 8);
+  });
+
   test("a brush that selects a value saves the values", () => {
     const scale = numeric(tenths);
     const interval = pixelInterval(scale.range(), { top: 80, bottom: 240 });
@@ -252,7 +280,16 @@ describe("brushes saved in values", () => {
   });
 });
 
-const metrics: TagMetrics = { height: 18, gap: 3, min: 0, max: 415 };
+const metrics: TagMetrics = { gap: 3, min: 0, max: 415 };
+const TAG = 18;
+
+/** A brush with tags as high as on a vertical axis: one at each edge, or a single one. */
+const tagged = (top: number, bottom: number, single = false): TaggedSpan => ({
+  top,
+  bottom,
+  topTag: TAG,
+  bottomTag: single ? null : TAG,
+});
 
 function tagOf(tags: PlacedTag[], brush: number, edge: "top" | "bottom"): PlacedTag {
   const tag = tags.find((placed) => placed.brush === brush && placed.edge === edge);
@@ -262,13 +299,13 @@ function tagOf(tags: PlacedTag[], brush: number, edge: "top" | "bottom"): Placed
   return tag;
 }
 
-function expectNoOverlap(tags: PlacedTag[], { height, min, max }: TagMetrics): void {
+function expectNoOverlap(tags: PlacedTag[], { min, max }: TagMetrics): void {
   const sorted = tags.map((tag) => tag.center).sort((a, b) => a - b);
   sorted.forEach((center, index) => {
-    expect(center - height / 2).toBeGreaterThanOrEqual(min - 1e-9);
-    expect(center + height / 2).toBeLessThanOrEqual(max + 1e-9);
+    expect(center - TAG / 2).toBeGreaterThanOrEqual(min - 1e-9);
+    expect(center + TAG / 2).toBeLessThanOrEqual(max + 1e-9);
     if (index > 0) {
-      expect(center - sorted[index - 1]).toBeGreaterThanOrEqual(height - 1e-9);
+      expect(center - sorted[index - 1]).toBeGreaterThanOrEqual(TAG - 1e-9);
     }
   });
 }
@@ -284,7 +321,7 @@ function random(seed: number): () => number {
 
 describe("brush tag placement", () => {
   test("a brush with room around it is tagged outside both edges", () => {
-    const tags = placeBrushTags([{ top: 100, bottom: 200, single: false }], metrics);
+    const tags = placeBrushTags([tagged(100, 200)], metrics);
     expect(tags).toEqual([
       { brush: 0, edge: "top", center: 88, inside: false },
       { brush: 0, edge: "bottom", center: 212, inside: false },
@@ -292,12 +329,12 @@ describe("brush tag placement", () => {
   });
 
   test("a brush covering a single category takes one tag, at its top edge", () => {
-    const tags = placeBrushTags([{ top: 100, bottom: 200, single: true }], metrics);
+    const tags = placeBrushTags([tagged(100, 200, true)], metrics);
     expect(tags).toEqual([{ brush: 0, edge: "top", center: 88, inside: false }]);
   });
 
   test("an edge at an axis end takes its tag inside", () => {
-    const tags = placeBrushTags([{ top: 5, bottom: 410, single: false }], metrics);
+    const tags = placeBrushTags([tagged(5, 410)], metrics);
     expect(tagOf(tags, 0, "top")).toEqual({ brush: 0, edge: "top", center: 17, inside: true });
     expect(tagOf(tags, 0, "bottom")).toEqual({
       brush: 0,
@@ -308,13 +345,7 @@ describe("brush tag placement", () => {
   });
 
   test("close neighbors take their facing tags inside; distant ones keep them outside", () => {
-    const close = placeBrushTags(
-      [
-        { top: 50, bottom: 150, single: false },
-        { top: 170, bottom: 300, single: false },
-      ],
-      metrics,
-    );
+    const close = placeBrushTags([tagged(50, 150), tagged(170, 300)], metrics);
     expect(tagOf(close, 0, "bottom").inside).toBe(true);
     expect(tagOf(close, 1, "top").inside).toBe(true);
     expect(tagOf(close, 0, "top").inside).toBe(false);
@@ -322,22 +353,12 @@ describe("brush tag placement", () => {
     expect(tagOf(close, 0, "bottom").center).toBe(138);
     expect(tagOf(close, 1, "top").center).toBe(182);
 
-    const distant = placeBrushTags(
-      [
-        { top: 50, bottom: 150, single: false },
-        { top: 200, bottom: 300, single: false },
-      ],
-      metrics,
-    );
+    const distant = placeBrushTags([tagged(50, 150), tagged(200, 300)], metrics);
     expect(distant.every((tag) => !tag.inside)).toBe(true);
   });
 
   test("the placement does not depend on the order of the brushes", () => {
-    const spans = [
-      { top: 200, bottom: 230, single: false },
-      { top: 20, bottom: 60, single: false },
-      { top: 240, bottom: 380, single: false },
-    ];
+    const spans = [tagged(200, 230), tagged(20, 60), tagged(240, 380)];
     const forward = placeBrushTags(spans, metrics);
     const backward = placeBrushTags(spans.slice().reverse(), metrics);
     for (const tag of forward) {
@@ -348,14 +369,7 @@ describe("brush tag placement", () => {
   });
 
   test("tags of brushes too short to hold them are pushed apart, never overlapping", () => {
-    const tags = placeBrushTags(
-      [
-        { top: 100, bottom: 104, single: false },
-        { top: 106, bottom: 112, single: false },
-        { top: 113, bottom: 114, single: false },
-      ],
-      metrics,
-    );
+    const tags = placeBrushTags([tagged(100, 104), tagged(106, 112), tagged(113, 114)], metrics);
     expect(tags).toHaveLength(6);
     expectNoOverlap(tags, metrics);
     // Each brush's top tag stays above its bottom tag, and brushes keep their order.
@@ -374,14 +388,25 @@ describe("brush tag placement", () => {
 
   test("an axis too short for every tag leaves out those of the lowest brushes", () => {
     const short: TagMetrics = { ...metrics, max: 80 };
-    const spans = [0, 1, 2, 3, 4].map((index) => ({
-      top: index * 15 + 1,
-      bottom: index * 15 + 10,
-      single: false,
-    }));
+    const spans = [0, 1, 2, 3, 4].map((index) => tagged(index * 15 + 1, index * 15 + 10));
     const tags = placeBrushTags(spans, short);
     expect(new Set(tags.map((tag) => tag.brush))).toEqual(new Set([0]));
     expectNoOverlap(tags, short);
+  });
+
+  test("tags as long as their texts each take only the room they need", () => {
+    const spans = [
+      { top: 0, bottom: 100, topTag: 20, bottomTag: 120 },
+      { top: 260, bottom: 350, topTag: 30, bottomTag: 20 },
+    ];
+    const tags = placeBrushTags(spans, { gap: 3, min: 0, max: 350 });
+    expect(tags).toHaveLength(4);
+    tags.slice(1).forEach((tag, index) => {
+      const sizes = [20, 120, 30, 20];
+      const before = tags[index];
+      const room = (sizes[index] + sizes[index + 1]) / 2;
+      expect(tag.center - before.center).toBeGreaterThanOrEqual(room);
+    });
   });
 
   test("random layouts never overlap and are reproducible", () => {
@@ -391,7 +416,7 @@ describe("brush tag placement", () => {
       const spans = Array.from({ length: count }, () => {
         const a = next() * metrics.max;
         const b = Math.min(metrics.max - 15, a + next() * 60);
-        return { top: Math.min(a, b), bottom: Math.max(a, b), single: next() < 0.3 };
+        return tagged(Math.min(a, b), Math.max(a, b), next() < 0.3);
       });
       const tags = placeBrushTags(spans, metrics);
       expectNoOverlap(tags, metrics);

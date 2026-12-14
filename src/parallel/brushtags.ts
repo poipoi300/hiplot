@@ -9,8 +9,6 @@ import type { PixelSpan } from "./brushes";
 
 /** Size of the value tags and the bounds they stay within, in pixels. */
 export interface TagMetrics {
-  /** Height of one tag. */
-  height: number;
   /** Space between a tag and its brush edge, and between neighboring tags. */
   gap: number;
   /** Where the tags may go: the top of the highest tag and the bottom of the lowest. */
@@ -18,9 +16,14 @@ export interface TagMetrics {
   max: number;
 }
 
-/** A brush to tag: its span, and whether it takes a single tag (see `TagTexts`). */
+/**
+ * A brush to tag: its span, and the size along the axis of the tags at its
+ * top and bottom edges; `bottomTag` is null when it takes a single tag (see
+ * `TagTexts`).
+ */
 export interface TaggedSpan extends PixelSpan {
-  single: boolean;
+  topTag: number;
+  bottomTag: number | null;
 }
 
 /**
@@ -75,59 +78,67 @@ export interface PlacedTag {
  * spans, not on their order.
  */
 export function placeBrushTags(spans: ReadonlyArray<TaggedSpan>, metrics: TagMetrics): PlacedTag[] {
-  const { height, gap, min, max } = metrics;
-  const step = height + gap;
+  const { gap, min, max } = metrics;
   const order = spans
     .map((_span, index) => index)
     .sort((a, b) => spans[a].top - spans[b].top || spans[a].bottom - spans[b].bottom || a - b);
-  const capacity = Math.max(0, Math.floor((max - min + gap) / step));
   const shown: number[] = [];
-  let tagCount = 0;
+  let taken = -gap;
   for (const brush of order) {
-    tagCount += spans[brush].single ? 1 : 2;
-    if (tagCount > capacity) {
+    const { topTag, bottomTag } = spans[brush];
+    taken += topTag + gap + (bottomTag === null ? 0 : bottomTag + gap);
+    if (taken > max - min) {
       break;
     }
     shown.push(brush);
   }
 
-  const tags: PlacedTag[] = [];
+  const tags: (PlacedTag & { size: number })[] = [];
   shown.forEach((brush, rank) => {
-    const { top, bottom } = spans[brush];
+    const { top, bottom, topTag, bottomTag } = spans[brush];
     const above = rank === 0 ? null : spans[shown[rank - 1]];
     const below = rank === shown.length - 1 ? null : spans[shown[rank + 1]];
-    // Facing tags of two neighbors need two tags and three gaps between the brushes.
+    // Facing tags of two neighbors need both tags and three gaps between the brushes.
     const topOutside =
-      above === null ? top - gap - height >= min : top - above.bottom >= 2 * height + 3 * gap;
-    const bottomOutside =
-      below === null ? bottom + gap + height <= max : below.top - bottom >= 2 * height + 3 * gap;
+      above === null
+        ? top - gap - topTag >= min
+        : top - above.bottom >= (above.bottomTag ?? above.topTag) + topTag + 3 * gap;
     tags.push({
       brush,
       edge: "top",
-      center: topOutside ? top - gap - height / 2 : top + gap + height / 2,
+      center: topOutside ? top - gap - topTag / 2 : top + gap + topTag / 2,
       inside: !topOutside,
+      size: topTag,
     });
-    if (spans[brush].single) {
+    if (bottomTag === null) {
       return;
     }
+    const bottomOutside =
+      below === null
+        ? bottom + gap + bottomTag <= max
+        : below.top - bottom >= bottomTag + below.topTag + 3 * gap;
     tags.push({
       brush,
       edge: "bottom",
-      center: bottomOutside ? bottom + gap + height / 2 : bottom - gap - height / 2,
+      center: bottomOutside ? bottom + gap + bottomTag / 2 : bottom - gap - bottomTag / 2,
       inside: !bottomOutside,
+      size: bottomTag,
     });
   });
 
+  /** Distance between the centers of two neighboring tags that do not overlap. */
+  const apart = (i: number): number => (tags[i - 1].size + tags[i].size) / 2 + gap;
   for (let i = 1; i < tags.length; ++i) {
-    tags[i].center = Math.max(tags[i].center, tags[i - 1].center + step);
+    tags[i].center = Math.max(tags[i].center, tags[i - 1].center + apart(i));
   }
   for (let i = tags.length - 1; i >= 0; --i) {
-    const limit = i === tags.length - 1 ? max - height / 2 : tags[i + 1].center - step;
+    const limit =
+      i === tags.length - 1 ? max - tags[i].size / 2 : tags[i + 1].center - apart(i + 1);
     tags[i].center = Math.min(tags[i].center, limit);
   }
   for (let i = 0; i < tags.length; ++i) {
-    const limit = i === 0 ? min + height / 2 : tags[i - 1].center + step;
+    const limit = i === 0 ? min + tags[i].size / 2 : tags[i - 1].center + apart(i);
     tags[i].center = Math.max(tags[i].center, limit);
   }
-  return tags;
+  return tags.map(({ brush, edge, center, inside }) => ({ brush, edge, center, inside }));
 }

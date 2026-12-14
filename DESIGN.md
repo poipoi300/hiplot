@@ -168,11 +168,11 @@ since a label half a pixel off is smeared over two rows of pixels.
 - Plots fill the width with 20 px gutters; panels stack vertically, each
   resizable from its bottom edge.
 - A parallel plot under 640 px wide stacks its axes: horizontal, 60 to 72 px
-  apart, low values left. Each axis's grip and title sit above its low end,
+  apart, the low end of an upright axis on the left. Each axis's grip and title sit above its low end,
   its tick labels under its line. Scrolling and brushing are then
   perpendicular, which is the point.
-- With vertical axes, the parallel plot keeps axes at least their label width apart and scrolls
-  virtually when they do not fit.
+- With vertical axes, the parallel plot keeps axes at least their label width
+  apart and scrolls virtually when they do not fit.
 
 ## Elevation & Depth
 
@@ -233,9 +233,11 @@ pills. Borders are 1 px hairlines in `--hip-rule`.
   stroke) and the other tags on its axis drop to 30 % opacity, so
   overlapping brushes keep their tags apart.
 - **Brushes under a finger**: each edge shows an 18 × 4 px grip; tags move
-  clear of the fingertip during a gesture. The brush a tap picked stays amber
-  with a 20 px cross at its center, since the next tap removes it.
-- **Flow badges**: right of each category next to a brushed axis, a pill in
+  clear of the fingertip during a gesture. The brush a finger picked stays
+  amber, the other tags readable, with a 20 px cross at its center: a tap on
+  the cross removes the brush.
+- **Flow badges**: right of each category next to a brushed axis, or above it
+  on a horizontal one, a pill in
   the background color at 82 % opacity with a hairline rule, a muted arrow
   pointing the way the selection flows and the count in 10.5 px/600 ink.
 - **Fits**: 2 px lines (1.25 px for the 3D plane grid) in the fit color,

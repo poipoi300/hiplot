@@ -16,6 +16,7 @@ import { fitColor } from "../lib/fitcolor";
 import { COARSE_POINTER, matchesMedia } from "../lib/media";
 import { columnNotation, formatterFor } from "../lib/numberformat";
 import { mounted } from "../lib/refs";
+import { touchIntent } from "../lib/touch";
 import { planeFit } from "../stats/regression";
 import { type Datapoint, ParamType } from "../types";
 import { LASSO_GESTURE, type ScreenPoint, WheelLatch } from "./lasso";
@@ -122,7 +123,8 @@ interface Scatter3DProps {
 }
 
 /** What a drag does: turn the view or pan it (a lasso is the LassoSurface's). */
-type DragMode = "orbit" | "pan";
+/** What a drag does to the view; a finger's is "undecided" at first, and "scroll" leaves it alone. */
+type DragMode = "orbit" | "pan" | "undecided" | "scroll";
 
 /** The least-squares plane through the selected points, drawn as a grid in the cube. */
 type PlaneState =
@@ -403,7 +405,16 @@ export class Scatter3D extends React.Component<Scatter3DProps, Scatter3DState> {
   }
 
   private onPointerDown = (event: React.PointerEvent<HTMLCanvasElement>): void => {
-    this.drag = { mode: this.dragModeOf(event), x: event.clientX, y: event.clientY };
+    // A second finger zooms the page.
+    if (!event.isPrimary) {
+      return;
+    }
+    const finger = event.pointerType === "touch";
+    this.drag = {
+      mode: finger ? "undecided" : this.dragModeOf(event),
+      x: event.clientX,
+      y: event.clientY,
+    };
     event.currentTarget.setPointerCapture(event.pointerId);
     this.clearHover();
   };
@@ -411,12 +422,27 @@ export class Scatter3D extends React.Component<Scatter3DProps, Scatter3DState> {
   private onPointerMove = (event: React.PointerEvent<HTMLCanvasElement>): void => {
     const bounds = event.currentTarget.getBoundingClientRect();
     const drag = this.drag;
+    if (!event.isPrimary) {
+      return;
+    }
     if (drag === null) {
       this.hoverAt(event.clientX - bounds.left, event.clientY - bounds.top);
       return;
     }
     const dx = event.clientX - drag.x;
     const dy = event.clientY - drag.y;
+    if (drag.mode === "undecided") {
+      // Sideways turns the view; up and down scrolls the page, which cancels the pointer.
+      const intent = touchIntent(dx, dy);
+      if (intent !== null) {
+        const mode = intent === "drag" ? "orbit" : "scroll";
+        this.drag = { mode, x: event.clientX, y: event.clientY };
+      }
+      return;
+    }
+    if (drag.mode === "scroll") {
+      return;
+    }
     this.drag = { ...drag, x: event.clientX, y: event.clientY };
     if (drag.mode === "pan") {
       this.setState((state) => ({

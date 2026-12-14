@@ -153,7 +153,7 @@ class StepLearnToSlice extends React.Component<TutorialStepProps> {
         <p className="mb-0">
           Drag a slice to move it, or one of its ends to resize it. To remove a slice, click on it;
           to remove every slice of an axis, click the axis outside its slices. With a finger, tap a
-          slice to pick it, then tap it again to remove it.
+          slice to pick it, then tap its cross to remove it.
         </p>
       </div>
     );

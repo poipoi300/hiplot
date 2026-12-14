@@ -2,7 +2,16 @@ import type { Page } from "@playwright/test";
 import type { HiPlot } from "../src/component";
 import { expect, test } from "./fixtures";
 import { loadDemo } from "./plot";
-import { brushBand, brushesOn, Finger, onAxis } from "./touch";
+import {
+  axisOf,
+  brushBand,
+  brushesOn,
+  Finger,
+  loadColumns,
+  loadRows,
+  onAxis,
+  shownColumns,
+} from "./touch";
 
 const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
 const PHONE_SIDEWAYS = { ...PHONE, viewport: { width: 844, height: 390 } };
@@ -16,28 +25,40 @@ async function scrollTop(page: Page): Promise<number> {
     .evaluate((scroller) => window.scrollY + scroller.scrollTop);
 }
 
-/** Uploads a CSV of `columns` numeric columns, named metric_0 and up. */
-async function loadColumns(page: Page, columns: number): Promise<void> {
-  const names = Array.from({ length: columns }, (_, i) => `metric_${i}`);
-  const rows = Array.from({ length: 40 }, (_, r) => names.map((_, c) => (r * (c + 3)) % 37));
-  await page.goto("/?provider=upload");
-  await page.locator("input[type=file]").setInputFiles({
-    name: "wide.csv",
-    mimeType: "text/csv",
-    buffer: Buffer.from([names, ...rows].map((row) => row.join(",")).join("\n")),
-  });
-  await page.waitForSelector("svg g.dimension", { state: "attached" });
-}
+/** Brushes an axis at fractions of its length, from its high end. */
+const setBrushes = (page: Page, column: string, spans: [number, number][]): Promise<void> =>
+  page.evaluate(
+    ([dimension, fractions]) => {
+      const plot = (
+        window as unknown as { hiplot_last_instance: HiPlot }
+      ).hiplot_last_instance.parallelPlot();
+      if (plot === null) throw new Error("No parallel plot");
+      plot.setBrushes(
+        dimension,
+        fractions.map(([from, to]) => [from * plot.h, to * plot.h]),
+      );
+    },
+    [column, spans] as const,
+  );
 
-/** The columns shown, in order across the axes. */
-const shownColumns = (page: Page): Promise<string[]> =>
-  page.evaluate(() => {
+/** The values at the ends of the one brush of a numeric axis. */
+const brushedValues = (page: Page, column: string): Promise<[number, number]> =>
+  page.evaluate((dimension) => {
     const plot = (
       window as unknown as { hiplot_last_instance: HiPlot }
     ).hiplot_last_instance.parallelPlot();
-    if (plot === null) throw new Error("No parallel plot");
-    return plot.state.dimensions;
-  });
+    const scale = plot?.yscale[dimension];
+    const span = plot?.brushSpans(dimension)[0];
+    if (scale?.kind !== "continuous" || span === undefined) throw new Error("No numeric brush");
+    return [scale.invert(span.top), scale.invert(span.bottom)];
+  }, column);
+
+/** A point on the title of an axis, clear of its grip. */
+async function titleOf(page: Page, column: string): Promise<{ x: number; y: number }> {
+  const box = await page.locator(`.pplot-label[data-dimension="${column}"]`).boundingBox();
+  if (box === null) throw new Error(`No title for ${column}`);
+  return { x: box.x + box.width * 0.75, y: box.y + box.height / 2 };
+}
 
 test.describe("on a phone held upright", () => {
   test.use(PHONE);
@@ -130,18 +151,21 @@ test.describe("on a phone held upright", () => {
     expect(brushes[0][1]).toBeGreaterThan(0.6);
   });
 
-  test("a tap picks a brush, and a tap on the picked brush removes it", async ({ page }) => {
+  test("a tap picks a brush, and a tap on its cross removes it", async ({ page }) => {
     await loadDemo(page);
     const [, column, other] = await shownColumns(page);
     const finger = await Finger.on(page);
-    await finger.drag(await onAxis(page, column, 0.2), await onAxis(page, column, 0.5));
+    await finger.drag(await onAxis(page, column, 0.2), await onAxis(page, column, 0.6));
     // Elsewhere on the axis: lets go of the brush, and removes nothing.
     await finger.tap(await onAxis(page, column, 0.9));
     expect(await brushesOn(page, column)).toHaveLength(1);
     await finger.tap(await onAxis(page, other, 0.5));
-    await finger.tap(await onAxis(page, column, 0.35));
+    await finger.tap(await onAxis(page, column, 0.4));
     expect(await brushesOn(page, column)).toHaveLength(1);
-    await finger.tap(await onAxis(page, column, 0.35));
+    // On the picked brush, but beside its cross.
+    await finger.tap(await onAxis(page, column, 0.25));
+    expect(await brushesOn(page, column)).toHaveLength(1);
+    await finger.tap(await onAxis(page, column, 0.4));
     await expect.poll(() => brushesOn(page, column)).toEqual([]);
   });
 
@@ -175,13 +199,7 @@ test.describe("on a phone held upright", () => {
     await loadDemo(page);
     const before = await shownColumns(page);
     const finger = await Finger.on(page);
-    const grip = await page
-      .locator("svg g.dimension", {
-        has: page.locator(`.pplot-label[data-dimension="${before[0]}"]`),
-      })
-      .locator(".pplot-grip circle")
-      .first()
-      .boundingBox();
+    const grip = await axisOf(page, before[0]).locator(".pplot-grip circle").first().boundingBox();
     if (grip === null) throw new Error("No grip");
     const next = await onAxis(page, before[1], 0.5);
     await finger.drag(grip, { x: grip.x, y: next.y + 15 });
@@ -235,7 +253,9 @@ test.describe("on a phone held upright", () => {
     const [, column] = await shownColumns(page);
     const finger = await Finger.on(page);
     await finger.drag(await onAxis(page, column, 0.3), await onAxis(page, column, 0.7));
-    const selected = await page.getByTestId("selection-count").textContent();
+    const count = page.getByTestId("selection-count");
+    await expect(count).not.toContainText("1,000 of 1,000");
+    const selected = await count.textContent();
     await page.getByTestId("plot-view-button").tap();
     await page.getByRole("button", { name: "Vertical axes" }).tap();
     await expect(plotRoot(page)).toHaveAttribute("data-axes", "vertical");
@@ -249,7 +269,198 @@ test.describe("on a phone held upright", () => {
     expect(await brushesOn(page, column)).toHaveLength(1);
   });
 
-  test("dragging the bar under the plot resizes it", async ({ page }) => {
+  test("an axis direction picked by hand is there after a reload", async ({ page }) => {
+    await loadDemo(page);
+    await page.getByTestId("plot-view-button").tap();
+    await page.getByRole("button", { name: "Vertical axes" }).tap();
+    await expect(plotRoot(page)).toHaveAttribute("data-axes", "vertical");
+    await page.reload();
+    await page.waitForSelector("svg g.dimension", { state: "attached" });
+    await expect(plotRoot(page)).toHaveAttribute("data-axes", "vertical");
+  });
+
+  test("a plot opens as tall as its own axes need, whatever was shown before", async ({ page }) => {
+    const height = async () => (await plotRoot(page).boundingBox())?.height;
+    await loadColumns(page, 2);
+    expect(await height()).toBe(260);
+    await loadColumns(page, 15);
+    await expect(page.locator("svg g.dimension")).toHaveCount(15);
+    expect(await height()).toBe(Math.round(844 * 0.72));
+  });
+
+  test("the brushes' numbers are told to a few pixels", async ({ page }) => {
+    await loadColumns(page, 3);
+    const finger = await Finger.on(page);
+    await finger.drag(await onAxis(page, "metric_0", 0.3), await onAxis(page, "metric_0", 0.6));
+    const tags = axisOf(page, "metric_0").locator(".pplot-brush-range");
+    const before = await tags.allTextContents();
+    const edge = await onAxis(page, "metric_0", 0.6);
+    await finger.drag(edge, { x: edge.x + 7, y: edge.y });
+    expect(await tags.allTextContents()).not.toEqual(before);
+  });
+
+  test("labels hidden for want of room never overlap once there is more", async ({ page }) => {
+    const categories = Array.from({ length: 12 }, (_, i) => `category_${i}`);
+    const rows = categories.map((category, i) => [i, category]);
+    await page.setViewportSize({ width: 430, height: 844 });
+    await loadRows(page, ["num", "cat"], rows);
+    const width = () => plotRoot(page).evaluate((plot) => plot.getBoundingClientRect().width);
+    const narrow = await width();
+    await page.setViewportSize({ width: 440, height: 844 });
+    await expect.poll(width).toBe(narrow + 10);
+    // Past the pause after which a resize lays the plot out again.
+    await page.waitForTimeout(300);
+    const overlaps = await axisOf(page, "cat")
+      .locator(".tick text")
+      .evaluateAll((texts) => {
+        const boxes = texts
+          .map((text) => text.getBoundingClientRect())
+          .filter((box) => box.width > 0)
+          .sort((a, b) => a.left - b.left);
+        return boxes.filter((box, i) => i > 0 && box.left < boxes[i - 1].right);
+      });
+    expect(overlaps).toEqual([]);
+  });
+
+  test("two brushes of unlike categories both keep their tags", async ({ page }) => {
+    const categories = ["a", "b", "c", "d", "a_long_category_name_for_a_phone"];
+    await loadRows(
+      page,
+      ["num", "cat"],
+      Array.from({ length: 25 }, (_, i) => [i, categories[i % categories.length]]),
+    );
+    await setBrushes(page, "cat", [
+      [0, 0.3],
+      [0.7, 1],
+    ]);
+    await expect(axisOf(page, "cat").locator(".pplot-brush-range")).toHaveCount(4);
+  });
+
+  test("flow badges never overlap, and stay when the axes turn", async ({ page }) => {
+    const rows = Array.from({ length: 12_000 }, (_, i) => [i % 100, `c${i % 7}`]);
+    await loadRows(page, ["num", "cat"], rows);
+    await setBrushes(page, "num", [[0, 0.9]]);
+    const badges = page.getByTestId("flow-badge");
+    await expect.poll(() => badges.count()).toBeGreaterThan(1);
+    const boxes = await badges.evaluateAll((elements) =>
+      elements
+        .map((element) => element.getBoundingClientRect())
+        .sort((a, b) => a.left - b.left)
+        .map(({ left, right }) => ({ left, right })),
+    );
+    for (const [index, box] of boxes.slice(1).entries()) {
+      expect(box.left).toBeGreaterThan(boxes[index].right);
+    }
+    expect(boxes[0].left).toBeGreaterThanOrEqual(0);
+    expect(boxes[boxes.length - 1].right).toBeLessThanOrEqual(390);
+    await page.getByTestId("plot-view-button").tap();
+    await page.getByRole("button", { name: "Vertical axes" }).tap();
+    await expect(plotRoot(page)).toHaveAttribute("data-axes", "vertical");
+    expect(await badges.count()).toBeGreaterThan(1);
+  });
+
+  test("a brush covers the same values once the axes turn, missing values or not", async ({
+    page,
+  }) => {
+    const rows = Array.from({ length: 30 }, (_, i) => [i, i % 10 === 0 ? "nan" : i]);
+    await loadRows(page, ["whole", "gaps"], rows);
+    await setBrushes(page, "gaps", [[0.3, 0.7]]);
+    const before = await brushedValues(page, "gaps");
+    await page.getByTestId("plot-view-button").tap();
+    await page.getByRole("button", { name: "Vertical axes" }).tap();
+    await expect(plotRoot(page)).toHaveAttribute("data-axes", "vertical");
+    const after = await brushedValues(page, "gaps");
+    expect(after[0]).toBeCloseTo(before[0], 6);
+    expect(after[1]).toBeCloseTo(before[1], 6);
+  });
+
+  test("turning the axes lays them out once and draws one picture", async ({ page }) => {
+    await loadDemo(page);
+    // The first layout and its selection settle before anything is counted.
+    await page.waitForTimeout(500);
+    await page.evaluate(() => {
+      const plot = (
+        window as unknown as { hiplot_last_instance: HiPlot }
+      ).hiplot_last_instance.parallelPlot();
+      if (plot === null) throw new Error("No parallel plot");
+      const counts = { draws: 0 };
+      (window as unknown as { turned: typeof counts }).turned = counts;
+      const draw = plot.redrawLines.bind(plot);
+      plot.redrawLines = () => {
+        counts.draws += 1;
+        draw();
+      };
+    });
+    await page.getByTestId("plot-view-button").tap();
+    await page.getByRole("button", { name: "Vertical axes" }).tap();
+    await expect(plotRoot(page)).toHaveAttribute("data-axes", "vertical");
+    // Past the pause after which a resize lays the plot out again.
+    await page.waitForTimeout(300);
+    const counts = await page.evaluate(
+      () => (window as unknown as { turned: { draws: number } }).turned,
+    );
+    expect(counts).toEqual({ draws: 1 });
+  });
+
+  test("a tap beside an open panel or menu only closes it", async ({ page }) => {
+    await loadDemo(page);
+    const columns = await shownColumns(page);
+    const [, column] = columns;
+    const last = columns[columns.length - 1];
+    const finger = await Finger.on(page);
+    await page.getByTestId("plot-view-button").tap();
+    const panel = page.getByRole("dialog", { name: "How the plot is drawn" });
+    await expect(panel).toBeVisible();
+    await finger.tap(await titleOf(page, last));
+    await expect(panel).toBeHidden();
+    await expect(page.locator(".context-menu.show")).toHaveCount(0);
+
+    await finger.tap(await titleOf(page, column));
+    const menu = page.locator(".context-menu.show");
+    await expect(menu.locator(".menu-column")).toHaveText(column);
+    await finger.tap({ x: 380, y: 830 });
+    await expect(menu).toHaveCount(0);
+    await finger.tap(await titleOf(page, column));
+    await expect(menu).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+  });
+
+  test("a panel whose field the page scrolls into view stays open with it", async ({ page }) => {
+    await loadDemo(page);
+    await page.getByTestId("columns-button").tap();
+    const panel = page.getByRole("dialog", { name: "Columns shown as axes" });
+    const search = panel.getByRole("combobox");
+    await search.tap();
+    await page.evaluate(() => window.scrollBy(0, 120));
+    await page.waitForTimeout(200);
+    await expect(panel).toBeVisible();
+    await expect(search).toBeFocused();
+    const [button, placed] = await Promise.all([
+      page.getByTestId("columns-button").boundingBox(),
+      panel.boundingBox(),
+    ]);
+    expect(placed?.y).toBeCloseTo((button?.y ?? 0) + (button?.height ?? 0) + 6, 0);
+  });
+
+  test("a panel stays whole above a phone's keyboard", async ({ page }) => {
+    await loadDemo(page);
+    await page.getByTestId("columns-button").tap();
+    const panel = page.getByRole("dialog", { name: "Columns shown as axes" });
+    await panel.getByRole("combobox").tap();
+    // The keyboard takes height only.
+    await page.setViewportSize({ width: 390, height: 400 });
+    await expect
+      .poll(async () => {
+        const box = await panel.boundingBox();
+        return box !== null && box.y >= 0 && box.y + box.height <= 400;
+      })
+      .toBe(true);
+  });
+
+  test("dragging the bar under the plot resizes it, for this direction of the axes", async ({
+    page,
+  }) => {
     await loadDemo(page);
     const height = async () => (await plotRoot(page).boundingBox())?.height ?? 0;
     const before = await height();
@@ -259,6 +470,13 @@ test.describe("on a phone held upright", () => {
     const finger = await Finger.on(page);
     await finger.drag(from, { x: from.x, y: from.y - 90 });
     await expect.poll(height).toBeLessThan(before - 60);
+    const dragged = await height();
+    await page.setViewportSize(PHONE_SIDEWAYS.viewport);
+    await expect(plotRoot(page)).toHaveAttribute("data-axes", "vertical");
+    expect(await height()).toBe(350);
+    await page.setViewportSize(PHONE.viewport);
+    await expect(plotRoot(page)).toHaveAttribute("data-axes", "horizontal");
+    expect(await height()).toBe(dragged);
   });
 });
 
@@ -309,6 +527,29 @@ test.describe("scatter plots on a phone", () => {
 test.describe("on a phone held sideways", () => {
   test.use(PHONE_SIDEWAYS);
 
+  test("an axis menu longer than the screen scrolls inside it", async ({ page }) => {
+    await loadDemo(page);
+    // A page with more above the plot than the menu has room for under its top.
+    await page.evaluate(() => {
+      const above = document.createElement("div");
+      above.style.height = "100px";
+      document.body.prepend(above);
+    });
+    const [, column] = await shownColumns(page);
+    await page.locator(`.pplot-label[data-dimension="${column}"]`).click({ button: "right" });
+    const menu = page.locator(".context-menu.show");
+    await expect(menu).toBeVisible();
+    await expect
+      .poll(async () => {
+        const box = await menu.boundingBox();
+        return box !== null && box.y >= 0 && box.y + box.height <= 390;
+      })
+      .toBe(true);
+    const last = menu.locator(".dropdown-item").last();
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport();
+  });
+
   test("swiping sideways over an axis scrolls the axes and brushes nothing", async ({ page }) => {
     await loadColumns(page, 30);
     await expect(plotRoot(page)).toHaveAttribute("data-axes", "vertical");
@@ -356,4 +597,43 @@ test("a narrow window with a mouse stacks the axes, brushed by dragging sideways
   const [[start, end]] = await brushesOn(page, column);
   expect(start).toBeCloseTo(0.25, 1);
   expect(end).toBeCloseTo(0.55, 1);
+});
+
+test("a plot follows the width of its column in a page that keeps its own", async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 900 });
+  await loadDemo(page);
+  await expect(plotRoot(page)).toHaveAttribute("data-axes", "vertical");
+  const resizeColumn = (width: string) =>
+    plotRoot(page).evaluate((plot, value) => {
+      const column = plot.parentElement?.parentElement;
+      if (!column) throw new Error("The plot is in no column");
+      column.style.width = value;
+    }, width);
+  await resizeColumn("500px");
+  await expect(plotRoot(page)).toHaveAttribute("data-axes", "horizontal");
+  // Hidden, as in another tab of a notebook, it waits as it is.
+  await plotRoot(page).evaluate((plot) => {
+    document.body.style.display = "none";
+    return plot.clientWidth;
+  });
+  await page.waitForTimeout(250);
+  await page.evaluate(() => {
+    document.body.style.display = "";
+  });
+  await resizeColumn("");
+  await expect(plotRoot(page)).toHaveAttribute("data-axes", "vertical");
+});
+
+test("stacked axes are no taller than a short window on a tall screen", async ({ page }) => {
+  const session = await page.context().newCDPSession(page);
+  await session.send("Emulation.setDeviceMetricsOverride", {
+    width: 560,
+    height: 500,
+    deviceScaleFactor: 1,
+    mobile: false,
+    screenWidth: 1920,
+    screenHeight: 1080,
+  });
+  await loadColumns(page, 20);
+  expect((await plotRoot(page).boundingBox())?.height).toBeLessThan(500);
 });

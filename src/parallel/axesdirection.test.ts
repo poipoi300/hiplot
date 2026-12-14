@@ -4,6 +4,7 @@ import {
   axesDirection,
   heldScreenHeight,
   isAxesChoice,
+  isNarrowPlot,
   labelStep,
   stackedHeight,
   stackedLayout,
@@ -12,16 +13,24 @@ import {
 
 describe("axes direction", () => {
   test("narrow plots stack their axes unless told otherwise", () => {
-    expect(axesDirection("auto", 390)).toBe("horizontal");
-    expect(axesDirection("auto", 844)).toBe("vertical");
-    expect(axesDirection("vertical", 390)).toBe("vertical");
-    expect(axesDirection("horizontal", 1600)).toBe("horizontal");
+    expect(axesDirection("auto", true)).toBe("horizontal");
+    expect(axesDirection("auto", false)).toBe("vertical");
+    expect(axesDirection("vertical", true)).toBe("vertical");
+    expect(axesDirection("horizontal", false)).toBe("horizontal");
+  });
+
+  test("a plot turns narrow below 640 px, and wide again past a scrollbar's width more", () => {
+    expect(isNarrowPlot(639, false)).toBe(true);
+    expect(isNarrowPlot(640, false)).toBe(false);
+    // Stacking the axes may rid the page of its scrollbar, which must not turn them back.
+    expect(isNarrowPlot(639 + 17, true)).toBe(true);
+    expect(isNarrowPlot(664, true)).toBe(false);
   });
 
   test("picking the direction the width calls for keeps following the width", () => {
-    expect(axesChoice("horizontal", 390)).toBe("auto");
-    expect(axesChoice("vertical", 390)).toBe("vertical");
-    expect(axesChoice("vertical", 1600)).toBe("auto");
+    expect(axesChoice("horizontal", true)).toBe("auto");
+    expect(axesChoice("vertical", true)).toBe("vertical");
+    expect(axesChoice("vertical", false)).toBe("auto");
   });
 
   test("a saved direction is validated", () => {
@@ -70,10 +79,14 @@ test("upright axes leave room on a touch screen to scroll the page", () => {
 });
 
 test("the screen's height is its short side on a phone held sideways, as iOS does not say", () => {
-  expect(heldScreenHeight({ width: 390, height: 844 }, 390)).toBe(844);
-  expect(heldScreenHeight({ width: 390, height: 844 }, 800)).toBe(390);
-  expect(heldScreenHeight({ width: 844, height: 390 }, 800)).toBe(390);
-  expect(heldScreenHeight({ width: 1920, height: 1080 }, 500)).toBe(1080);
+  const upright = { width: 390, height: 844 };
+  expect(heldScreenHeight(upright, 844, 390)).toBe(844);
+  expect(heldScreenHeight(upright, 844, 800)).toBe(390);
+  expect(heldScreenHeight({ width: 844, height: 390 }, 390, 800)).toBe(390);
+});
+
+test("a plot has no more height than its window", () => {
+  expect(heldScreenHeight({ width: 1920, height: 1080 }, 700, 500)).toBe(700);
 });
 
 describe("label step", () => {

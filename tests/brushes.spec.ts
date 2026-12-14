@@ -429,9 +429,12 @@ test("saved brushes covering a whole axis are not restored", async ({ page }) =>
 
 test("Keep saves the brushes of an axis as one multi-range filter", async ({ page }) => {
   await loadDemo(page);
+  const { total } = await counts(page);
   await brushAxis(page, "seed", 0.05, 0.25);
+  await expect.poll(() => selected(page)).toBeLessThan(total);
+  const first = await selected(page);
   await brushAxis(page, "seed", 0.6, 0.8);
-  await expect.poll(async () => (await counts(page)).selected).toBeGreaterThan(0);
+  await expect.poll(() => selected(page)).toBeGreaterThan(first);
   const kept = await selected(page);
   await page.getByRole("button", { name: "Keep" }).click();
   await expect.poll(() => counts(page)).toEqual({ selected: kept, total: kept });
@@ -493,4 +496,32 @@ test("a press just past a brush edge resizes the brush instead of adding another
   await drag(page, x, before.y - 6, before.y - 46);
   await expect(bands(page, "seed")).toHaveCount(1);
   expect((await boxOf(bands(page, "seed"))).y).toBeLessThan(before.y - 30);
+});
+
+test("an edge at the end of its axis, taken from past it, moves as far as the pointer", async ({
+  page,
+}) => {
+  await loadDemo(page);
+  await brushAxis(page, "seed", 0, 0.3);
+  const overlay = await boxOf(axis(page, "seed").locator(".pplot-brush rect.overlay"));
+  const x = overlay.x + overlay.width / 2;
+  // The band's box takes in its outline.
+  const top = async () => (await boxOf(bands(page, "seed"))).y + 0.75;
+  expect(await top()).toBeCloseTo(overlay.y, 0);
+  await drag(page, x, overlay.y - 6, overlay.y + 14);
+  expect(await top()).toBeCloseTo(overlay.y + 20, 0);
+});
+
+test("an edge taken from beside it moves as far as the pointer, and the same way", async ({
+  page,
+}) => {
+  await loadDemo(page);
+  await brushAxis(page, "seed", 0.3, 0.5);
+  const before = await boxOf(bands(page, "seed"));
+  const x = before.x + before.width / 2;
+  const bottom = before.y + before.height;
+  await drag(page, x, bottom + 7, bottom - 3);
+  const after = await boxOf(bands(page, "seed"));
+  expect(after.y).toBeCloseTo(before.y, 0);
+  expect(after.y + after.height).toBeCloseTo(bottom - 10, 0);
 });

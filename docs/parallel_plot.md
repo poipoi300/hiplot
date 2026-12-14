@@ -34,22 +34,24 @@ This is the primary surface for slicing and filtering high-dimensional data.
 
 ### On a phone, and in narrow places
 
-A plot narrower than 640 px stacks its axes: they run left to right, low values
-on the left, one under the other. Every axis gets the whole width, and since
-the page scrolls up and down while a brush is drawn sideways, neither is taken
-for the other. Axes that do not fit in about three quarters of the screen
-scroll inside the plot. The **View** menu over the plot (two buttons in the
-header of a wide plot on a touch screen) picks vertical or horizontal axes by
-hand; the choice is saved as `axes` in the page state, and picking the
-direction the width calls for goes back to following it.
+A plot narrower than 640 px stacks its axes: they run from left to right, one
+under the other, each with the whole width. An axis that high values top in a
+wide plot has them on the right. The page scrolls up and down while a brush is
+drawn sideways, so neither is taken for the other. Axes that do not fit in
+about three quarters of the screen scroll inside the plot.
+
+The **View** menu over the plot picks vertical or horizontal axes by hand; a
+wide plot on a touch screen has two buttons for it in the header. The choice is
+saved as `axes` in the page state. Picking the direction the width calls for
+goes back to following it. Each direction keeps the height you drag the plot to.
 
 With a finger, whichever way the axes run:
 
 - a drag along an axis brushes, and a swipe across it scrolls;
 - a brush edge is taken from up to 28 px away, and the brush's values show
   beside the finger;
-- a tap picks a brush, and a tap on the picked brush, which shows a cross,
-  removes it. A tap beside the brushes only lets go of the picked one;
+- a tap picks a brush, which then shows a cross, and a tap on the cross removes
+  it. A tap beside the brushes only lets go of the picked one;
 - a tap on an axis title opens the axis menu, and its grip (the dots) moves
   the axis.
 

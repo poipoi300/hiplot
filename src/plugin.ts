@@ -11,6 +11,7 @@ import type { Filter } from "./filters";
 import type { ParamDefMap } from "./infertypes";
 import type { ColorBinning, ColorMode } from "./lib/colors";
 import type { PersistentState } from "./lib/savedstate";
+import type { AxesDirection } from "./parallel/axesdirection";
 import type {
   Datapoint,
   DatapointLookup,
@@ -33,6 +34,8 @@ export enum DefaultPlugins {
 /** Per-plugin state that lives as long as the page (not persisted). */
 export interface PluginWindowState {
   height?: number;
+  /** The heights a parallel plot was dragged to, one for each way its axes run. */
+  heights?: Partial<Record<AxesDirection, number>>;
 }
 
 export interface HiPlotPluginDataWithoutDatasets {

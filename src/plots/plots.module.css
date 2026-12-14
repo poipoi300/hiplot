@@ -183,6 +183,13 @@
   .panel {
     margin: 0 12px 10px;
   }
+  /* What the panel shows and its close button, then the axes it shows it on. */
+  .panelKind {
+    flex: 1 0 calc(100% - 64px);
+  }
+  .panelHeader > :not(.panelKind, .close) {
+    order: 1;
+  }
 }
 @media (pointer: coarse) {
   .close {

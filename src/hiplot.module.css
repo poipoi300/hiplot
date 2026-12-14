@@ -475,6 +475,12 @@ textarea.runsSelectionTextarea[data-minimized="true"] {
   }
 }
 
+/* The first row stays one row on small phones, which know the page by its title. */
+@media (max-width: 379.98px) {
+  .header .logo {
+    display: none;
+  }
+}
 @media (max-width: 359.98px) {
   .header .legend,
   .header .legendScale {

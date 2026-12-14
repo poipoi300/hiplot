@@ -13,7 +13,8 @@ import { ParamType } from "../types";
 /**
  * An interval along an axis, as positions along its scale's range: 0 at
  * `range()[0]` (the bottom of an upright axis), 1 at `range()[1]`. Positions
- * follow the values, so an interval survives resizing and inverting the axis.
+ * follow the values, so an interval survives inverting the axis and, but for
+ * an axis with an outlier band (see `resizedInterval`), resizing it.
  */
 export interface AxisInterval {
   start: number;
@@ -48,6 +49,22 @@ export function pixelInterval(range: readonly [number, number], span: PixelSpan)
   const a = (span.top - from) / (to - from);
   const b = (span.bottom - from) / (to - from);
   return { start: Math.min(a, b), end: Math.max(a, b) };
+}
+
+/**
+ * The interval that covers the same values once an axis with an outlier band
+ * went from `from` to `to` pixels: the band at the end of the range keeps its
+ * size, so the finite values before it stretch differently than the axis.
+ */
+export function resizedInterval(interval: AxisInterval, from: number, to: number): AxisInterval {
+  const move = (position: number): number => {
+    const pixels = position * from;
+    const finite = from - OUTLIER_BAND_PIXELS;
+    return pixels <= finite
+      ? ((pixels / finite) * (to - OUTLIER_BAND_PIXELS)) / to
+      : 1 - (from - pixels) / to;
+  };
+  return { start: move(interval.start), end: move(interval.end) };
 }
 
 /**
