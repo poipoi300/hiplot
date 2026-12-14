@@ -13,16 +13,17 @@ import { ContextMenu } from "./contextmenu";
 import { apply_filter, lassoFilter } from "./filters";
 import style from "./hiplot.module.css";
 import { create_d3_scale, type ParamDef, type ParamScale } from "./infertypes";
-import { IS_MOBILE } from "./lib/browsercompat";
 import controls from "./lib/controls.module.css";
 import { snapTextsToDevicePixels } from "./lib/crisptext";
 import { finiteExtent, getLogScaleTickValues, type Scale } from "./lib/d3_scales";
 import { labelTextFromHtml } from "./lib/escape";
 import { fitColor } from "./lib/fitcolor";
+import { COARSE_POINTER, matchesMedia } from "./lib/media";
 import { powerOfTenLabels } from "./lib/numberformat";
 import { mounted } from "./lib/refs";
 import { ResizableH } from "./lib/resizable";
 import { isString, readState } from "./lib/savedstate";
+import { ScrollGate } from "./lib/touch";
 import { columnAxisStyle, valueFormatter } from "./parallel/axisformat";
 import { LASSO_GESTURE, type ScreenPoint } from "./plots/lasso";
 import { lassoAxis, lassoPolygon, type PlaneLasso, planeCoordinate } from "./plots/lassoshape";
@@ -80,7 +81,10 @@ const COUNT_FORMAT = new Intl.NumberFormat("en-US");
 /** Opacity of the dots of rows outside the selection, per theme. */
 const CONTEXT_DOT_ALPHA = { light: 0.28, dark: 0.32 } as const;
 /** The controls, as the hint under the plot lists them. */
-const CONTROLS_HINT = `Drag to zoom · Click to zoom out · ${LASSO_GESTURE} to lasso`;
+const controlsHint = (): string =>
+  matchesMedia(COARSE_POINTER)
+    ? "Drag sideways to zoom · Tap to zoom out"
+    : `Drag to zoom · Click to zoom out · ${LASSO_GESTURE} to lasso`;
 /** Distinguishes the clip paths of the fits of several scatters on one page. */
 let fitClipCount = 0;
 /** Width of the caps at the ends of a category mean's interval. */
@@ -310,6 +314,7 @@ export class PlotXY extends React.Component<PlotXYProps, PlotXYState> {
     }, me);
     const div = d3.select(mounted(this.root_ref));
     const svg = div.select<SVGSVGElement>("svg");
+    const scrollGate = new ScrollGate(mounted(me.root_ref));
     let currently_displayed: DisplayedPoint[] = [];
     let zoom_brush: d3.BrushBehavior<unknown>;
 
@@ -411,7 +416,7 @@ export class PlotXY extends React.Component<PlotXYProps, PlotXYState> {
         .classed(style.axisLabelText, true)
         .classed("plotxy-label", true)
         .text(labelTextFromHtml(pd.label_html, pd.name));
-      label.append("title").text(IS_MOBILE ? "Long-press for options" : "Right click for options");
+      label.append("title").text("Right click or long-press for options");
 
       let longPressTimer: number | null = null;
       let longPressFired = false;
@@ -455,7 +460,12 @@ export class PlotXY extends React.Component<PlotXYProps, PlotXYState> {
       snapTextsToDevicePixels(
         svg.selectAll<SVGTextElement, unknown>(".axis_render .tick text").nodes(),
       );
-      svg.append("g").attr("class", "brush").call(zoom_brush);
+      svg
+        .append("g")
+        .attr("class", "brush")
+        .call(zoom_brush)
+        // d3 keeps every touch to itself; up and down scroll the page (see ScrollGate).
+        .style("touch-action", "pan-y pinch-zoom");
     }
     function recompute_scale(force: boolean = false) {
       if (!force && !me.isEnabled()) {
@@ -588,6 +598,9 @@ export class PlotXY extends React.Component<PlotXYProps, PlotXYState> {
       return zoomed;
     }
     function brushended(event: d3.D3BrushEvent<unknown>) {
+      if (scrollGate.scrolled && event.sourceEvent?.type.startsWith("touch")) {
+        return;
+      }
       if (event.selection === null) {
         if (x_scale === x_scale_orig && y_scale === y_scale_orig) {
           return;
@@ -624,17 +637,15 @@ export class PlotXY extends React.Component<PlotXYProps, PlotXYState> {
       dot.append("text").classed(style.plotxyHoverText, true).attr("text-anchor", "middle");
       dot.select("text").attr("y", -8);
 
-      if ("ontouchstart" in document)
-        hoverTarget
-          .style("-webkit-tap-highlight-color", "transparent")
-          .on("touchmove", moved)
-          .on("touchstart", entered)
-          .on("touchend", left);
-      else hoverTarget.on("mousemove", moved).on("mouseenter", entered).on("mouseleave", left);
+      // A tap moves the mouse too: it names the point nearest to the finger.
+      hoverTarget
+        .style("-webkit-tap-highlight-color", "transparent")
+        .on("mousemove", moved)
+        .on("mouseenter", entered)
+        .on("mouseleave", left);
 
       function moved(event: MouseEvent) {
         // Only process hover within the plot area (inside margins).
-        // This allows touch-scrolling over axis labels on mobile.
         const ex = event.layerX,
           ey = event.layerY;
         if (
@@ -1051,11 +1062,11 @@ export class PlotXY extends React.Component<PlotXYProps, PlotXYState> {
                 className={style["plotxy-graph-svg"]}
                 style={{ position: "absolute" }}
                 role="img"
-                aria-label={`XY scatter plot. ${CONTROLS_HINT}`}
+                aria-label={`XY scatter plot. ${controlsHint()}`}
               ></svg>
             </div>
             <div className={pstyle.hint} data-testid="scatter-hint">
-              {CONTROLS_HINT}
+              {controlsHint()}
             </div>
           </LassoSurface>
         )}

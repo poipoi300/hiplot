@@ -13,6 +13,7 @@ import { devicePixelShift } from "../lib/crisptext";
 import type { Scale } from "../lib/d3_scales";
 import { labelTextFromHtml } from "../lib/escape";
 import { fitColor } from "../lib/fitcolor";
+import { COARSE_POINTER, matchesMedia } from "../lib/media";
 import { columnNotation, formatterFor } from "../lib/numberformat";
 import { mounted } from "../lib/refs";
 import { planeFit } from "../stats/regression";
@@ -157,7 +158,10 @@ const pointDiameter = (rows: number): number => (rows > 20_000 ? 2.5 : rows > 2_
 const HOVER_DISTANCE = 8;
 
 /** The controls, as the hint under the plot lists them. */
-const CONTROLS_HINT = `Drag to turn · Right-, middle- or Shift-drag to pan · Wheel to zoom · ${LASSO_GESTURE} to lasso · Double-click to reset`;
+const controlsHint = (): string =>
+  matchesMedia(COARSE_POINTER)
+    ? "Drag sideways to turn"
+    : `Drag to turn · Right-, middle- or Shift-drag to pan · Wheel to zoom · ${LASSO_GESTURE} to lasso · Double-click to reset`;
 
 /**
  * A 3D scatter of three columns, drawn with WebGL: drag to turn it,
@@ -428,6 +432,11 @@ export class Scatter3D extends React.Component<Scatter3DProps, Scatter3DState> {
     event.currentTarget.releasePointerCapture(event.pointerId);
   };
 
+  /** The browser scrolls the page with the touch from here on. */
+  private onPointerCancel = (): void => {
+    this.drag = null;
+  };
+
   /** A lasso drawn over the view, as the view projects the cube now. */
   private onLasso = (polygon: ReadonlyArray<ScreenPoint>): void => {
     const { params_def, axes, width, height } = this.props;
@@ -526,11 +535,12 @@ export class Scatter3D extends React.Component<Scatter3DProps, Scatter3DState> {
           <canvas
             ref={this.canvasRef}
             role="img"
-            aria-label={`3D scatter plot. ${CONTROLS_HINT}`}
+            aria-label={`3D scatter plot. ${controlsHint()}`}
             style={{ width, height }}
             onPointerDown={this.onPointerDown}
             onPointerMove={this.onPointerMove}
             onPointerUp={this.onPointerUp}
+            onPointerCancel={this.onPointerCancel}
             onPointerLeave={this.clearHover}
             onMouseDown={this.onMouseDown}
             onContextMenu={(event) => event.preventDefault()}
@@ -542,7 +552,7 @@ export class Scatter3D extends React.Component<Scatter3DProps, Scatter3DState> {
             )}
           </svg>
           <div className={style.hint} data-testid="scatter3d-hint">
-            <span>{CONTROLS_HINT}</span>
+            <span>{controlsHint()}</span>
             <span style={{ color: plane.kind === "fit" ? color : undefined }}>
               {plane.kind === "fit"
                 ? `Plane: least squares in axis space, R² ${plane.r2.toFixed(2)}, n ${plane.n}`

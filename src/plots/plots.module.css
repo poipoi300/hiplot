@@ -71,7 +71,8 @@
 .scatter3d canvas {
   display: block;
   cursor: grab;
-  touch-action: none;
+  /* A finger turns the view once it sets out sideways; up or down, it scrolls. */
+  touch-action: pan-y pinch-zoom;
 }
 .scatter3d canvas:active {
   cursor: grabbing;
@@ -173,4 +174,19 @@
   font-size: 12px;
   transform: translate(12px, -50%);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+
+@media (max-width: 639.98px) {
+  .sectionBar {
+    padding: 14px 12px 6px;
+  }
+  .panel {
+    margin: 0 12px 10px;
+  }
+}
+@media (pointer: coarse) {
+  .close {
+    width: 40px;
+    height: 40px;
+  }
 }
