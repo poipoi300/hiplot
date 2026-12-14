@@ -155,6 +155,8 @@
 }
 
 .axis {
+  /* Over the generic family d3 sets on the axes it draws. */
+  font-family: var(--hip-font);
   font-size: 12px;
 }
 .pplot-label {

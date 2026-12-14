@@ -114,3 +114,13 @@ for (const theme of ["Light", "Dark"] as const) {
     expect(colors.titleWeight).toBe("600");
   });
 }
+
+test("tick labels are set in the interface's font, not the one d3 gives its axes", async ({
+  page,
+}) => {
+  await loadDemo(page);
+  await expect(page.locator(".pplot-root .tick text").first()).toHaveCSS(
+    "font-family",
+    /^"IBM Plex Sans/,
+  );
+});
