@@ -4,8 +4,10 @@
 
 import json
 import shutil
+import sys
 import tempfile
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -92,3 +94,18 @@ demo
 """
     fetchers = get_fetchers([])
     assert len(load_xps_with_fetchers(fetchers, test_uri)) == 3
+
+
+def test_demos_loaded_at_once_hold_the_same_data() -> None:
+    def loaded(_: int) -> list[tuple[exp.DisplayableType, exp.DisplayableType]]:
+        return [(dp.values["lr"], dp.values["exp_metric"]) for dp in load_demo("demo").datapoints]
+
+    # The server loads experiments on a thread per request.
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        with ThreadPoolExecutor(8) as pool:
+            demos = list(pool.map(loaded, range(16)))
+    finally:
+        sys.setswitchinterval(interval)
+    assert all(demo == demos[0] for demo in demos)
