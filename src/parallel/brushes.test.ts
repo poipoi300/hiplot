@@ -7,14 +7,18 @@ import {
   type AxisBrush,
   type AxisInterval,
   brushesAfterClick,
+  brushPartAt,
   coversWholeAxis,
+  edgeBands,
   intervalPixels,
   isSavedBrushes,
+  MOUSE_EDGE_REACH,
   mergeBrushes,
   pixelInterval,
   savedBrushFor,
   savedBrushIntervals,
   savedBrushOf,
+  TOUCH_EDGE_REACH,
 } from "./brushes";
 import { categoryTagTexts, type PlacedTag, placeBrushTags, type TagMetrics } from "./brushtags";
 
@@ -410,5 +414,35 @@ describe("categorical brush tags", () => {
   test("a brush covering one category, or none, takes a single tag", () => {
     expect(categoryTagTexts(["sgd"], upright)).toEqual({ top: "sgd", bottom: null });
     expect(categoryTagTexts([], upright)).toEqual({ top: "none", bottom: null });
+  });
+});
+
+describe("brush edges", () => {
+  const drawn = (id: number, top: number, bottom: number) => ({ id, top, bottom });
+
+  test("a press just past an edge takes the edge, for a mouse and farther for a finger", () => {
+    const brushes = [drawn(1, 100, 200)];
+    expect(brushPartAt(brushes, 207, MOUSE_EDGE_REACH)).toEqual({ id: 1, part: "bottom" });
+    expect(brushPartAt(brushes, 93, MOUSE_EDGE_REACH)).toEqual({ id: 1, part: "top" });
+    expect(brushPartAt(brushes, 210, MOUSE_EDGE_REACH)).toBeNull();
+    expect(brushPartAt(brushes, 225, TOUCH_EDGE_REACH)).toEqual({ id: 1, part: "bottom" });
+    expect(brushPartAt(brushes, 240, TOUCH_EDGE_REACH)).toBeNull();
+    expect(brushPartAt(brushes, 150, TOUCH_EDGE_REACH)).toEqual({ id: 1, part: "move" });
+  });
+
+  test("neighbors split the gap between them", () => {
+    const brushes = [drawn(1, 100, 200), drawn(2, 220, 300)];
+    expect(brushPartAt(brushes, 208, TOUCH_EDGE_REACH)).toEqual({ id: 1, part: "bottom" });
+    expect(brushPartAt(brushes, 212, TOUCH_EDGE_REACH)).toEqual({ id: 2, part: "top" });
+  });
+
+  test("half of a short brush still moves it", () => {
+    const [bands] = edgeBands([drawn(1, 100, 112)], TOUCH_EDGE_REACH);
+    expect(bands.top.bottom).toBe(103);
+    expect(bands.bottom.top).toBe(109);
+    expect(brushPartAt([drawn(1, 100, 112)], 106, TOUCH_EDGE_REACH)).toEqual({
+      id: 1,
+      part: "move",
+    });
   });
 });

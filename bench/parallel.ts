@@ -532,6 +532,11 @@ export async function measureParallelBenchmark(page: Page, steps: number) {
   });
   await settle(page);
   // Narrow the viewport for scrolling so even eight-value integer axes overflow.
+  // A plot this narrow stacks its axes unless told not to.
+  await page.evaluate(() => {
+    const pp = (window as unknown as ProbeWindow).__parallelProbe.instance.parallelPlot();
+    pp?.setState({ axes: "vertical" });
+  });
   await page.setViewportSize({ width: 360, height: 700 });
   await page.waitForFunction(() => {
     const pp = (window as unknown as ProbeWindow).__parallelProbe.instance.parallelPlot();

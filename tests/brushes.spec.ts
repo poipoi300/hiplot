@@ -476,3 +476,21 @@ test("Exclude leaves every remaining row selected, on the plot that was there", 
     }),
   ).toEqual({ same: true, drawn: left });
 });
+
+test("a press just past a brush edge resizes the brush instead of adding another", async ({
+  page,
+}) => {
+  await loadDemo(page);
+  await brushAxis(page, "seed", 0.3, 0.5);
+  const before = await boxOf(bands(page, "seed"));
+  const x = before.x + before.width / 2;
+  const bottom = before.y + before.height;
+  await drag(page, x, bottom + 6, bottom + 66);
+  await expect(bands(page, "seed")).toHaveCount(1);
+  const taller = await boxOf(bands(page, "seed"));
+  expect(taller.y).toBeCloseTo(before.y, 0);
+  expect(taller.height).toBeGreaterThan(before.height + 50);
+  await drag(page, x, before.y - 6, before.y - 46);
+  await expect(bands(page, "seed")).toHaveCount(1);
+  expect((await boxOf(bands(page, "seed"))).y).toBeLessThan(before.y - 30);
+});

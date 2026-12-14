@@ -106,7 +106,7 @@ for (const [quality, renderer] of [
       };
       const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       pp.startBrushGesture({ sourceEvent: { target }, y: pp.h * 0.2 }, dimension);
-      const overlays: { bottom: number; handle: number }[] = [];
+      const overlays: { bottom: number; handle: [number, number] }[] = [];
       for (const fraction of [0.45, 0.6, 0.75]) {
         pp.continueBrushGesture(pp.h * fraction);
         await frame();
@@ -116,8 +116,10 @@ for (const [quality, renderer] of [
         overlays.push({
           bottom:
             (Number(selection.getAttribute("y")) + Number(selection.getAttribute("height"))) / pp.h,
-          handle:
-            (Number(handle.getAttribute("y")) + Number(handle.getAttribute("height")) / 2) / pp.h,
+          handle: [
+            Number(handle.getAttribute("y")) / pp.h,
+            (Number(handle.getAttribute("y")) + Number(handle.getAttribute("height"))) / pp.h,
+          ],
         });
       }
       const inFlight = { selections, renders: rendered.length };
@@ -137,7 +139,10 @@ for (const [quality, renderer] of [
     expect(result.overlays).toHaveLength(3);
     for (const [index, fraction] of [0.45, 0.6, 0.75].entries()) {
       expect(result.overlays[index].bottom).toBeCloseTo(fraction, 6);
-      expect(result.overlays[index].handle).toBeCloseTo(fraction, 6);
+      const [from, to] = result.overlays[index].handle;
+      expect(from).toBeLessThan(fraction);
+      expect(to).toBeGreaterThan(fraction);
+      expect(to - from).toBeLessThan(0.03);
     }
     expect(result.inFlight).toEqual({ selections: 0, renders: 0 });
     expect(result.caughtUp.selections).toBe(1);

@@ -90,6 +90,79 @@ export function brushesAfterClick(
   return Array.from(brushes).filter((brush) => brush.id !== clicked);
 }
 
+/** A brush as drawn: its id and its span in axis pixels. */
+export interface DrawnBrush extends PixelSpan {
+  id: number;
+}
+
+/** How far from a brush edge a press still takes it, outside and inside the brush. */
+export interface EdgeReach {
+  outside: number;
+  inside: number;
+}
+
+/** A mouse points exactly, yet a press just past an edge means the edge. */
+export const MOUSE_EDGE_REACH: EdgeReach = { outside: 8, inside: 3 };
+/** A fingertip covers some 40 pixels and hides the edge it is after. */
+export const TOUCH_EDGE_REACH: EdgeReach = { outside: 28, inside: 14 };
+
+/** Where the edges of one brush are taken from. */
+export interface EdgeBands {
+  id: number;
+  top: PixelSpan;
+  bottom: PixelSpan;
+}
+
+/**
+ * The bands around the edges of brushes sorted from the top. An edge reaches
+ * at most halfway to the next brush, so neither steals the other's, and a
+ * quarter of its own brush, so half of any brush still moves it.
+ */
+export function edgeBands(brushes: ReadonlyArray<DrawnBrush>, reach: EdgeReach): EdgeBands[] {
+  return brushes.map((brush, index) => {
+    const above = index === 0 ? Infinity : Math.max(0, brush.top - brushes[index - 1].bottom);
+    const below =
+      index === brushes.length - 1 ? Infinity : Math.max(0, brushes[index + 1].top - brush.bottom);
+    const inside = Math.min(reach.inside, (brush.bottom - brush.top) / 4);
+    return {
+      id: brush.id,
+      top: {
+        top: brush.top - Math.min(reach.outside, above / 2),
+        bottom: brush.top + inside,
+      },
+      bottom: {
+        top: brush.bottom - inside,
+        bottom: brush.bottom + Math.min(reach.outside, below / 2),
+      },
+    };
+  });
+}
+
+/** The part of a brush a press takes: its body, which moves it, or an edge. */
+export interface BrushPart {
+  id: number;
+  part: "move" | "top" | "bottom";
+}
+
+/** What a press at `position` takes among brushes sorted from the top; null off them all. */
+export function brushPartAt(
+  brushes: ReadonlyArray<DrawnBrush>,
+  position: number,
+  reach: EdgeReach,
+): BrushPart | null {
+  const within = (span: PixelSpan): boolean => span.top <= position && position <= span.bottom;
+  for (const bands of edgeBands(brushes, reach)) {
+    if (within(bands.top)) {
+      return { id: bands.id, part: "top" };
+    }
+    if (within(bands.bottom)) {
+      return { id: bands.id, part: "bottom" };
+    }
+  }
+  const body = brushes.find(within);
+  return body === undefined ? null : { id: body.id, part: "move" };
+}
+
 /** Rounding left in positions computed from pixels or values at the axis ends. */
 const POSITION_EPSILON = 1e-9;
 

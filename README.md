@@ -8,6 +8,7 @@ What changed:
 
 - **Rendering:** WebGL2 density lines with exact anti-aliasing and colors mapped by value, with a choice of what overlapping lines show (mean, lowest or highest). 100,000 rows by 30 columns stay interactive.
 - **Parallel plot:** several brushes per axis, value tags on brushes, axes that face the color gradient (high colors at the top), horizontal scrolling with middle-click autoscroll, spline lines and a searchable Columns menu.
+- **Phones:** axes stack down the page on narrow screens, swipes scroll and sideways drags brush, with controls sized for a thumb.
 - **Scatter plots:** XY, one-axis and 3D panels with lasso selection, a shared axis picker and correlation and regression fits.
 - **Table:** multi-level sorting, column filters and aligned numbers.
 - **Look:** a redesigned light and dark theme, colorblind-safe palettes and a color legend.

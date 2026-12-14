@@ -18,21 +18,37 @@
   -webkit-user-select: none;
   -webkit-touch-callout: none;
 }
+/* Stays in view in its scroller, which scrolls the axes it draws (see scrollLeft). */
 .plot {
-  position: relative;
+  position: sticky;
+  top: 0;
+  left: 0;
   overflow: hidden;
 }
-/* The scrollbar of the axes, under the plot, when they need more room than it has. */
+/* Horizontal axes: the picture of upright ones, turned a quarter clockwise. */
+.parallel-plot-chart[data-axes="horizontal"] canvas {
+  transform-origin: 0 0;
+  transform: translateX(var(--pplot-frame-width)) rotate(90deg);
+}
+/* The axes scroll in a box of their own when they need more room than the plot has. */
 /*
  * A full-size bar with a thumb wide enough to grab. Chromium ignores the
  * ::-webkit-scrollbar rules once scrollbar-color is set, so that is only for
  * browsers without them (Firefox).
  */
 .scroller {
-  overflow-x: auto;
-  overflow-y: hidden;
+  overflow: hidden;
+}
+.scroller[data-overflows="true"] {
+  overflow: auto hidden;
+  /* A swipe past the last axis must not turn into the browser's "back". */
+  overscroll-behavior-x: contain;
+}
+[data-axes="horizontal"] > .scroller[data-overflows="true"] {
+  overflow: hidden auto;
 }
 .scroller::-webkit-scrollbar {
+  width: 14px;
   height: 14px;
 }
 .scroller::-webkit-scrollbar-track {
@@ -60,17 +76,17 @@
   /* biome-ignore lint/complexity/noImportantStyles: it must override the cursor of every axis, brush and handle under the pointer */
   cursor: ew-resize !important;
 }
-.spacer {
-  height: 1px;
-}
-
 /*
  * Brushes: filled bands in the accent color, each value range labelled at both
  * ends. Dragging the empty band along an axis adds a brush; a brush moves by
  * its body and resizes by its edges.
  */
+/* Across an axis a swipe scrolls; along it, it brushes. */
 .brush {
-  touch-action: none;
+  touch-action: pan-x pinch-zoom;
+}
+[data-axes="horizontal"] .brush {
+  touch-action: pan-y pinch-zoom;
 }
 .brush :global(.selection) {
   fill: var(--hip-brush-fill);
@@ -85,6 +101,41 @@
   fill: none;
   pointer-events: all;
   cursor: ns-resize;
+}
+[data-axes="horizontal"] .brush :global(.overlay),
+[data-axes="horizontal"] .brush :global(.handle) {
+  cursor: ew-resize;
+}
+/* Where a finger holds each edge of a brush. */
+.edgeGrip {
+  display: none;
+  fill: var(--hip-brush-stroke);
+  stroke: var(--hip-bg);
+  stroke-width: 1.5px;
+  pointer-events: none;
+}
+.brushActive .edgeGrip {
+  fill: var(--hip-brush-active-tag);
+  stroke: var(--hip-brush-active-stroke);
+}
+@media (pointer: coarse) {
+  .edgeGrip {
+    display: block;
+  }
+}
+/* On the brush a tap picked: another tap removes it. */
+.brushRemove {
+  pointer-events: none;
+}
+.brushRemove circle {
+  fill: var(--hip-brush-active-tag);
+  stroke: var(--hip-brush-active-stroke);
+  stroke-width: 1px;
+}
+.brushRemove path {
+  stroke: var(--hip-brush-active-ink);
+  stroke-width: 1.75px;
+  stroke-linecap: round;
 }
 /* Value tags at the top and bottom edges of a brush. */
 .brushTag {
@@ -163,7 +214,6 @@
   cursor: grab;
   user-select: none;
   -webkit-user-select: none;
-  touch-action: none;
 }
 .pplot-label:active {
   cursor: grabbing;
@@ -176,6 +226,13 @@
   stroke: var(--hip-tick-halo);
   stroke-width: 3px;
   stroke-linejoin: round;
+}
+/* Under horizontal axes, labels are centered on their ticks. */
+[data-axes="horizontal"] .axis :global(.tick) text {
+  text-anchor: middle;
+}
+.axis :global(.tick) text.tickCrowded {
+  display: none;
 }
 /* The band along each axis title that takes the pointer. */
 .titleHit {
@@ -206,9 +263,28 @@
 .grip rect {
   fill: transparent;
 }
+/* The room a finger needs around the grip; a mouse would take the brush band's. */
+.gripReach {
+  display: none;
+}
+@media (pointer: coarse) {
+  .gripReach {
+    display: block;
+  }
+  .grip circle {
+    r: 1.6px;
+  }
+}
 .grip circle {
   fill: var(--hip-axis);
   transition: fill 150ms ease-out;
+}
+/* Among the lines rather than over them: ink on a halo, as the title after it. */
+[data-axes="horizontal"] .grip circle {
+  fill: var(--hip-axis-title);
+  stroke: var(--hip-tick-halo);
+  stroke-width: 2.5px;
+  paint-order: stroke;
 }
 .grip:hover circle {
   fill: var(--hip-accent);
@@ -226,6 +302,31 @@
   color: var(--hip-muted);
 }
 
+/* Over a narrow plot: its controls in one row, thumb-sized on a touch screen. */
+.toolbarInline {
+  gap: 8px;
+  padding: 8px 12px 0;
+}
+.toolbarInline > :last-child {
+  margin-left: auto;
+}
+/* A row of the View menu: what it sets, and its choices. */
+.viewRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 6px;
+}
+.touchHint {
+  margin: 0;
+  padding: 8px 12px;
+  color: var(--hip-muted);
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: center;
+}
+
 /* Name and value of the line under the pointer. */
 .tooltip {
   position: absolute;
@@ -238,4 +339,7 @@
   white-space: nowrap;
   transform: translate(12px, -50%);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+.tooltipLeft {
+  transform: translate(calc(-100% - 12px), -50%);
 }

@@ -117,9 +117,9 @@ class StepParallelPlot extends React.Component<TutorialStepProps> {
         <h4 className="alert-heading">Step 1/4: The Parallel Plot</h4>
         <p>
           The first plot you see above is a <strong>Parallel Plot</strong>. Parallel plots are a
-          convenient way to visualize and filter high-dimensional data. HiPlot will draw one
-          vertical scaled axis for each metric you have in your dataset, and each training/data
-          point is a continuous line that goes through its value on each of the axes.
+          convenient way to visualize and filter high-dimensional data. HiPlot will draw one scaled
+          axis for each metric you have in your dataset, and each training/data point is a
+          continuous line that goes through its value on each of the axes.
         </p>
         <hr />
         <p className="mb-0">
@@ -145,14 +145,15 @@ class StepLearnToSlice extends React.Component<TutorialStepProps> {
         <h4 className="alert-heading">Step 2/4: Slicing data</h4>
         <p>
           Slicing along an axis allows to discover patterns in the data.{" "}
-          <strong>Drag vertically along an axis</strong> to display only a subset of the data. You
-          also can do it on several axis at the same time. Drag on another part of the same axis to
-          add a second slice: the axis then keeps the lines that go through any of its slices.
+          <strong>Drag along an axis</strong> to display only a subset of the data. You also can do
+          it on several axis at the same time. Drag on another part of the same axis to add a second
+          slice: the axis then keeps the lines that go through any of its slices.
         </p>
         <hr />
         <p className="mb-0">
-          Drag a slice to move it, or its top or bottom edge to resize it. To remove a slice, click
-          on it; to remove every slice of an axis, click the axis outside its slices.
+          Drag a slice to move it, or one of its ends to resize it. To remove a slice, click on it;
+          to remove every slice of an axis, click the axis outside its slices. With a finger, tap a
+          slice to pick it, then tap it again to remove it.
         </p>
       </div>
     );
@@ -171,9 +172,10 @@ class StepMoveAndRemoveColumns extends React.Component<TutorialStepProps> {
       <div className="alert alert-primary" role="alert">
         <h4 className="alert-heading">Step 3/4: Move and remove axis</h4>
         <p>
-          Move an axis by <strong>dragging its label above</strong>. In parallel plots, we can very
-          easily spot relationships between nearby axis. You can also <strong>remove</strong> an
-          axis by moving it all the way to the left or to the right.
+          Move an axis by <strong>dragging its label</strong>, or with a finger the dots beside it.
+          In parallel plots, we can very easily spot relationships between nearby axis. You can also{" "}
+          <strong>remove</strong> an axis by moving it all the way to the left or to the right, or
+          from its menu.
         </p>
       </div>
     );
@@ -192,8 +194,8 @@ class StepDataTypeAndScaling extends React.Component<TutorialStepProps> {
       <div className="alert alert-primary" role="alert">
         <h4 className="alert-heading">Step 4/4: Data type and scaling</h4>
         <p>
-          <strong>Right click on an axis</strong> to see options. You can chose how to color your
-          datapoints, change the scaling and more!
+          <strong>Right click on an axis</strong>, or tap its label, to see options. You can chose
+          how to color your datapoints, change the scaling and more!
         </p>
         <hr />
         <p className="mb-0">

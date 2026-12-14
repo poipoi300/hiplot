@@ -14,27 +14,54 @@ This is the primary surface for slicing and filtering high-dimensional data.
 
 ## Core interactions
 
-- **Brush axis ranges**: drag vertically on an empty part of an axis to filter by value
+- **Brush axis ranges**: drag along an empty part of an axis to filter by value
   interval. Dragging on another part of the same axis adds a second brush: an axis keeps
   the rows inside any of its brushes, and the axes combine, so a row is selected when it
   passes every brushed axis. On a categorical axis a brush selects the categories inside it.
-- **Move and resize a brush**: drag inside a brush to move it, drag its top or bottom edge
-  to resize it. Brushes that overlap or touch merge into one when you release. A brush
+- **Move and resize a brush**: drag inside a brush to move it, drag its edge, or
+  just past it, to resize it. Brushes that overlap or touch merge into one when you release. A brush
   covering a whole axis filters nothing, so it is removed on release, as are brushes
   that merge into the whole axis.
-- **Remove brushes**: click or tap a brush without dragging to remove it. Click or tap
+- **Remove brushes**: click a brush without dragging to remove it. Click
   anywhere else on the axis, outside its brushes, to remove all of that axis's brushes;
-  "Clear brushes on this axis" in the axis menu (right-click or long-press) does the
+  "Clear brushes on this axis" in the axis menu (right-click, or tap the axis title) does the
   same, and **Reset brushes** removes every brush.
 - **Range tags**: each brush shows its range in a tag above and below it. A tag moves just
   inside its brush when an axis end or a neighboring brush leaves no room outside.
-- **Reorder axes**: drag axis headers left/right.
+- **Reorder axes**: drag an axis by its title or its grip.
 - **Invert axis**: toggle axis direction from the label/context menu.
 - **Hide axis**: remove columns from the display.
+
+### On a phone, and in narrow places
+
+A plot narrower than 640 px stacks its axes: they run left to right, low values
+on the left, one under the other. Every axis gets the whole width, and since
+the page scrolls up and down while a brush is drawn sideways, neither is taken
+for the other. Axes that do not fit in about three quarters of the screen
+scroll inside the plot. The **View** menu over the plot (two buttons in the
+header of a wide plot on a touch screen) picks vertical or horizontal axes by
+hand; the choice is saved as `axes` in the page state, and picking the
+direction the width calls for goes back to following it.
+
+With a finger, whichever way the axes run:
+
+- a drag along an axis brushes, and a swipe across it scrolls;
+- a brush edge is taken from up to 28 px away, and the brush's values show
+  beside the finger;
+- a tap picks a brush, and a tap on the picked brush, which shows a cross,
+  removes it. A tap beside the brushes only lets go of the picked one;
+- a tap on an axis title opens the axis menu, and its grip (the dots) moves
+  the axis.
 
 All of these interactions feed into HiPlot's shared filtered/selected state, which updates the other displays (XY, Distribution, Table).
 
 ## Rendering model
+
+Layout and drawing use one set of coordinates whichever way the axes run: x
+across the axes, y along them. Horizontal axes are the vertical picture turned
+a quarter clockwise by a CSS transform on the canvases and an SVG transform on
+the axes, with their text turned back upright (`src/parallel/axesdirection.ts`),
+so renderers, caches and brushes know nothing of the direction.
 
 SVG draws the axes, labels and brushes; canvas layers draw density and exact
 highlighted rows. One worker owns the lines canvas from the first frame and
