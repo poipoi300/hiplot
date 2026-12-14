@@ -7,7 +7,11 @@
 
 import $ from "jquery";
 import React from "react";
+import controls from "./lib/controls.module.css";
 import { mounted } from "./lib/refs";
+
+/** Room kept between the menu and the edges of the viewport. */
+const MENU_MARGIN_PIXELS = 8;
 
 type ContextMenuProps = Record<never, never>;
 
@@ -40,10 +44,16 @@ export class ContextMenu extends React.Component<ContextMenuProps, ContextMenuSt
       left: 0,
     };
     $(window).on("click", this.hide);
+    document.addEventListener("keydown", this.hideOnEscape);
   }
   hide = (): void => {
     if (this.state.visible) {
       this.setState({ visible: false });
+    }
+  };
+  private hideOnEscape = (event: KeyboardEvent): void => {
+    if (event.key === "Escape") {
+      this.hide();
     }
   };
   addCallback(fn: ContextMenuCallback, owner: object, priority: "normal" | "last" = "normal") {
@@ -59,13 +69,16 @@ export class ContextMenu extends React.Component<ContextMenuProps, ContextMenuSt
       (trigger) => trigger.owner !== owner,
     );
   }
+  /**
+   * Opens the menu at a point of the page, in its parent, which is positioned.
+   * It may then reach past the parent's edges to stay in the viewport.
+   */
   show(pageX: number, pageY: number, column: string) {
-    // This assumes parent has `relative` positioning
     const parent = mounted(this.context_menu_div).parentElement;
     const offset = parent === null ? undefined : $(parent).offset();
     this.setState({
-      top: Math.max(0, pageY - 10 - (offset?.top ?? 0)),
-      left: Math.max(0, pageX - 90 - (offset?.left ?? 0)),
+      top: pageY - 10 - (offset?.top ?? 0),
+      left: pageX - 90 - (offset?.left ?? 0),
       visible: true,
       column: column,
     });
@@ -77,6 +90,7 @@ export class ContextMenu extends React.Component<ContextMenuProps, ContextMenuSt
   };
   componentWillUnmount() {
     $(window).off("click", this.hide);
+    document.removeEventListener("keydown", this.hideOnEscape);
   }
   componentDidUpdate(
     _prevProps: Readonly<ContextMenuProps>,
@@ -97,32 +111,27 @@ export class ContextMenu extends React.Component<ContextMenuProps, ContextMenuSt
       this.trigger_callbacks_last.forEach((trigger) => {
         trigger.cb(this.state.column, cm);
       });
-      // After content is added, check if menu overflows viewport and reposition if needed
+      // Once it has its entries, it is moved into the viewport where it would leave it.
       requestAnimationFrame(() => {
         const rect = cm.getBoundingClientRect();
-        const viewportWidth = window.innerWidth;
-        const viewportHeight = window.innerHeight;
-
-        // Check right edge overflow
-        if (rect.right > viewportWidth) {
-          const newLeft = Math.max(0, this.state.left - (rect.right - viewportWidth) - 10);
-          cm.style.left = `${newLeft}px`;
-        }
-
-        // Check bottom edge overflow
-        if (rect.bottom > viewportHeight) {
-          const newTop = Math.max(0, this.state.top - (rect.bottom - viewportHeight) - 10);
-          cm.style.top = `${newTop}px`;
-        }
+        /** How far an edge at `start` moves for `size` to fit in `room` pixels of the viewport. */
+        const shift = (start: number, size: number, room: number): number =>
+          Math.max(MENU_MARGIN_PIXELS, Math.min(start, room - size - MENU_MARGIN_PIXELS)) - start;
+        cm.style.left = `${this.state.left + shift(rect.left, rect.width, window.innerWidth)}px`;
+        cm.style.top = `${this.state.top + shift(rect.top, rect.height, window.innerHeight)}px`;
       });
     }
   }
   render() {
     return (
-      <div
-        ref={this.context_menu_div}
-        className="dropdown-menu dropdown-menu-sm context-menu"
-      ></div>
+      <>
+        {/* Its click closes the menu, on the window; what is under the finger does not hear of it. */}
+        {this.state.visible && <div className={controls.scrim} aria-hidden="true" />}
+        <div
+          ref={this.context_menu_div}
+          className="dropdown-menu dropdown-menu-sm context-menu"
+        ></div>
+      </>
     );
   }
 }

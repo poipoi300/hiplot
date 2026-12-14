@@ -121,3 +121,19 @@ button.iconButton {
     padding: 0 8px;
   }
 }
+
+/*
+ * Under an open panel or menu on a touch screen, over everything else: the tap
+ * that closes the panel does nothing to what it lands on.
+ */
+.scrim {
+  display: none;
+  position: fixed;
+  z-index: 29;
+  inset: 0;
+}
+@media (pointer: coarse) {
+  .scrim {
+    display: block;
+  }
+}
