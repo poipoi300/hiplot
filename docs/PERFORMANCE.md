@@ -3712,3 +3712,28 @@ the render worker still compares and uploads every row's flag before drawing.
 These are bytes moved, not timings: the machine was too loaded for the
 benchmark to separate the change from noise, so its frame times are still to
 be measured.
+
+### Phone layouts and touch gestures
+
+Stacked axes, the touch gestures and the plot's real scroll container change
+the layout and the SVG, not the line renderers or their workers. Measured with
+`bench/run.ts` on SwiftShader against `ce8f543`: five runs of each version,
+interleaved and in both orders, on a machine loaded by other work (load 8 to
+50). Medians, before → after:
+
+| Size | initial drawn ms | full redraw ms | drag p95 ms | stalls | brush end → lines ms |
+|---|---|---|---|---|---|
+| 5k × 20 | 1433 → 1345 | 984 → 935 | 17 → 17 | 0 → 0 | 0 → 0 |
+| 20k × 30 | 6998 → 7408 | 6333 → 6521 | 17 → 17 | 0 → 0 | 439 → 440 |
+| 50k × 50 | 12354 → 12666 | 11041 → 11310 | 17 → 17 | 0 → 0 | 219 → 213 |
+| 100k × 30 | 9229 → 8884 | 6936 → 7144 | 17 → 17 | 0 → 0 | 107 → 124 |
+
+Brushing keeps every frame. The full redraws of the larger sizes come out 2 to
+4% slower, within the spread of either version's own runs (up to 15% under
+this load). What the page does for a redraw is the same in both: about 10 ms of
+tasks and one layout, by the DevTools performance metrics. The rest is the
+render worker, which the change does not touch. Wide plots also lay out as
+before: the first picture of 50,000 rows on 20 axes at a phone's width takes 52
+layouts in both versions, after a first version of the stacked labels took 149
+(each label was measured right after it was written; they are now measured on a
+canvas). Turning the axes lays the plot out once and draws one picture.

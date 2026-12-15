@@ -19,6 +19,8 @@
   color: var(--hip-fg);
   font-size: 13px;
   box-shadow: 0 8px 24px var(--hip-shadow);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   animation: popover-in 150ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 

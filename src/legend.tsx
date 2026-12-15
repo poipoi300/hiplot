@@ -18,6 +18,7 @@ import {
   themedColorMap,
 } from "./lib/colors";
 import { labelTextFromHtml } from "./lib/escape";
+import { CHEVRON } from "./lib/icons";
 import { columnNotation, formatterFor } from "./lib/numberformat";
 import { Popover } from "./lib/popover";
 
@@ -32,12 +33,6 @@ const css = ({ r, g, b }: RGB): string => `rgb(${r}, ${g}, ${b})`;
 function gradientOf(colorAt: (t: number) => string, stops: number): string {
   return `linear-gradient(to right, ${Array.from({ length: stops }, (_, i) => colorAt(i / (stops - 1))).join(", ")})`;
 }
-
-const CHEVRON = (
-  <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-    <path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
-  </svg>
-);
 
 /** How each color mode reads in the picker, and what it does. */
 const COLOR_MODE_LABELS: Record<ColorMode, { label: string; badge: string; title: string }> = {

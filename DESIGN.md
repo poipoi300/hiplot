@@ -161,10 +161,18 @@ since a label half a pixel off is smeared over two rows of pixels.
 - The top panel is one row: logo, data actions with the selection count, the
   color legend, the plot's controls, app actions and the theme switch at the
   far right. It never wraps; below its natural width it scrolls sideways.
+- On a phone (under 640 px) the panel is two rows: the logo, the count, what to
+  do with the selection and a menu for the rest; then the legend. The plot's
+  own controls sit over the plot (Columns, Reset brushes, View), and gutters
+  are 12 px.
 - Plots fill the width with 20 px gutters; panels stack vertically, each
   resizable from its bottom edge.
-- The parallel plot keeps axes at least their label width apart and scrolls
-  virtually when they do not fit.
+- A parallel plot under 640 px wide stacks its axes: horizontal, 60 to 72 px
+  apart, the low end of an upright axis on the left. Each axis's grip and title sit above its low end,
+  its tick labels under its line. Scrolling and brushing are then
+  perpendicular, which is the point.
+- With vertical axes, the parallel plot keeps axes at least their label width
+  apart and scrolls virtually when they do not fit.
 
 ## Elevation & Depth
 
@@ -183,6 +191,8 @@ pills. Borders are 1 px hairlines in `--hip-rule`.
   border, 13 px/500 ink label; hover darkens the border to Axis Gray;
   disabled at 45 % opacity. Header actions, Columns, Reset brushes, the
   color-map picker and "Add …" all use it.
+- **Touch sizes**: under a coarse pointer or 640 px, controls are 40 px tall,
+  list rows 44 px, and text fields 16 px, below which iOS zooms the page.
 - **Segmented control** (`controls.segmented`): the same 28 px box divided
   by rules; the pressed segment takes the accent tint and 600 weight. The
   theme switch is its icon variant: 28 px square segments with 16 px
@@ -222,7 +232,12 @@ pills. Borders are 1 px hairlines in `--hip-rule`.
   (`--hip-brush-active-*`: amber fill with ink text, an amber 1.5 px band
   stroke) and the other tags on its axis drop to 30 % opacity, so
   overlapping brushes keep their tags apart.
-- **Flow badges**: right of each category next to a brushed axis, a pill in
+- **Brushes under a finger**: each edge shows an 18 × 4 px grip; tags move
+  clear of the fingertip during a gesture. The brush a finger picked stays
+  amber, the other tags readable, with a 20 px cross at its center: a tap on
+  the cross removes the brush.
+- **Flow badges**: right of each category next to a brushed axis, or above it
+  on a horizontal one, a pill in
   the background color at 82 % opacity with a hairline rule, a muted arrow
   pointing the way the selection flows and the count in 10.5 px/600 ink.
 - **Fits**: 2 px lines (1.25 px for the 3D plane grid) in the fit color,
@@ -236,5 +251,7 @@ pills. Borders are 1 px hairlines in `--hip-rule`.
   its neighbor, one of them is wrong.
 - Do state statistical methods next to their numbers (criterion, n).
 - Don't put data colors on chrome, or chrome colors on data.
-- Don't wrap the top panel into a second row.
+- Don't wrap the top panel into a second row on a screen with room for one.
+- Don't make a finger guess: a swipe that scrolls must never select, and what a
+  tap removes is marked before the tap.
 - Don't use Bootstrap button skins; use the shared control classes.

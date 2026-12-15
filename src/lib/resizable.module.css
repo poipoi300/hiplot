@@ -11,19 +11,39 @@
 }
 
 /* The bottom edge drags to resize: a hairline that thickens under the pointer. */
-.resizableH:after {
-  content: " ";
+.handle {
   position: absolute;
+  z-index: 1;
   bottom: 0;
   left: 0;
   width: 100%;
   height: 4px;
   background: linear-gradient(var(--hip-rule), var(--hip-rule)) center / 100% 1px no-repeat;
   cursor: row-resize;
+  touch-action: none;
   transition: background-size 150ms ease-out;
 }
-.resizableH:hover:after {
+.handle:hover {
   background-size: 100% 4px;
+}
+/* A finger drags the bar in the middle; beside it, the page scrolls as anywhere. */
+@media (pointer: coarse) {
+  .resizableH {
+    padding-bottom: 0;
+    margin-bottom: 20px;
+  }
+  .handle {
+    bottom: -20px;
+    left: 50%;
+    width: 96px;
+    height: 20px;
+    margin-left: -48px;
+    background: linear-gradient(var(--hip-axis), var(--hip-axis)) center / 40px 4px no-repeat;
+    border-radius: 10px;
+  }
+  .handle:hover {
+    background-size: 40px 4px;
+  }
 }
 
 /* Dragged shut: releasing closes the plot. */

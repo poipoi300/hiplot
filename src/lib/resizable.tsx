@@ -5,7 +5,6 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-import $ from "jquery";
 import React from "react";
 import _ from "underscore";
 import { mounted } from "./refs";
@@ -14,7 +13,6 @@ import style from "./resizable.module.css";
 interface ResizableHProps {
   initialHeight: number;
   onResize: (height: number, width: number) => void;
-  borderSize: number;
   minHeight: number;
   children?: React.ReactNode;
 
@@ -24,44 +22,35 @@ interface ResizableHProps {
 interface ResizableHState {
   height: number;
   width: number;
-  internalHeight: number;
   removing: boolean;
 }
 
 export class ResizableH extends React.Component<ResizableHProps, ResizableHState> {
   div_ref = React.createRef<HTMLDivElement>();
-  m_pos: number | null = null;
+  /**
+   * The pointer dragging the bottom edge, and the height it left below the
+   * plot's top, which may be less than the plot takes; null while none does.
+   */
+  private drag: { pointerId: number; y: number; height: number } | null = null;
+  private widthObserver: ResizeObserver | null = null;
 
   constructor(props: ResizableHProps) {
     super(props);
     this.state = {
       width: 0,
       height: this.props.initialHeight,
-      internalHeight: this.props.initialHeight,
       removing: false,
     };
   }
   static defaultProps = {
-    borderSize: 4,
     minHeight: 100,
   };
   componentDidMount() {
-    const element = mounted(this.div_ref);
-    const div = $(element);
-    div.on("mousedown", (e) => {
-      if (e.offsetY > (div.height() ?? 0) - this.props.borderSize) {
-        this.m_pos = e.clientY;
-        document.addEventListener("mousemove", this.onMouseMove, false);
-      }
-    });
-
-    document.addEventListener("mouseup", this.onMouseUp);
-    $(window).on("resize", this.onWindowResize);
-    const parent = element.parentElement;
-    if (parent === null) {
-      throw new Error("ResizableH must be mounted inside a parent element");
-    }
-    this.setState({ width: parent.offsetWidth });
+    const frame = mounted(this.div_ref);
+    this.setState({ width: frame.offsetWidth });
+    // The page may resize the plot's column without resizing its window.
+    this.widthObserver = new ResizeObserver(this.followWidth);
+    this.widthObserver.observe(frame);
   }
   componentDidUpdate(_prevProps: Readonly<ResizableHProps>, prevState: Readonly<ResizableHState>) {
     if (prevState.height !== this.state.height || prevState.width !== this.state.width) {
@@ -69,10 +58,12 @@ export class ResizableH extends React.Component<ResizableHProps, ResizableHState
     }
   }
   componentWillUnmount() {
-    document.removeEventListener("mousemove", this.onMouseMove, false);
-    document.removeEventListener("mouseup", this.onMouseUp);
-    $(window).off("resize", this.onWindowResize);
-    this.onWindowResize.cancel();
+    this.widthObserver?.disconnect();
+    this.followWidth.cancel();
+  }
+  /** Gives the plot another height, as if its edge had been dragged there. */
+  setHeight(height: number): void {
+    this.setState({ height, removing: false });
   }
   render() {
     return (
@@ -82,37 +73,61 @@ export class ResizableH extends React.Component<ResizableHProps, ResizableHState
         className={`${style.resizableH} ${this.state.removing ? style.pendingDelete : ""}`}
       >
         {this.props.children}
+        <div
+          className={style.handle}
+          data-testid="resize-handle"
+          onPointerDown={this.onPointerDown}
+          onPointerMove={this.onPointerMove}
+          onPointerUp={this.onPointerUp}
+          onPointerCancel={this.onPointerCancel}
+        />
       </div>
     );
   }
-  onMouseMove = (e: MouseEvent): void => {
-    if (this.m_pos === null) {
+  onPointerDown = (e: React.PointerEvent<HTMLDivElement>): void => {
+    if (e.button !== 0 || this.drag !== null) {
       return;
     }
-    const dy = e.clientY - this.m_pos;
-    this.m_pos = e.clientY;
-    if (dy !== 0) {
-      const internalHeight = this.state.internalHeight + dy;
-      this.setState({
-        height: Math.max(this.props.minHeight, internalHeight),
-        internalHeight: internalHeight,
-        removing: this.props.onRemove !== undefined && internalHeight < this.props.minHeight,
-      });
-    }
+    this.drag = { pointerId: e.pointerId, y: e.clientY, height: this.state.height };
+    e.currentTarget.setPointerCapture(e.pointerId);
   };
-  onMouseUp = (_e: MouseEvent): void => {
-    if (this.m_pos === null) {
+  onPointerMove = (e: React.PointerEvent<HTMLDivElement>): void => {
+    if (this.drag?.pointerId !== e.pointerId) {
       return;
     }
-    this.m_pos = null;
-    document.removeEventListener("mousemove", this.onMouseMove, false);
-    if (this.props.onRemove && this.state.removing) {
-      this.props.onRemove();
+    this.drag.height += e.clientY - this.drag.y;
+    this.drag.y = e.clientY;
+    this.setState({
+      height: Math.max(this.props.minHeight, this.drag.height),
+      removing: this.draggedShut(this.drag),
+    });
+  };
+  onPointerCancel = (e: React.PointerEvent<HTMLDivElement>): void => {
+    if (this.drag?.pointerId === e.pointerId) {
+      this.drag = null;
+      this.setState({ removing: false });
     }
   };
-  onWindowResize = _.debounce(() => {
-    if (this.div_ref.current) {
-      this.setState({ width: this.div_ref.current.offsetWidth });
+  onPointerUp = (e: React.PointerEvent<HTMLDivElement>): void => {
+    if (this.drag?.pointerId !== e.pointerId) {
+      return;
+    }
+    const shut = this.draggedShut(this.drag);
+    this.drag = null;
+    this.setState({ removing: false });
+    if (shut) {
+      this.props.onRemove?.();
+    }
+  };
+  /** Whether letting go would close the plot. */
+  private draggedShut({ height }: { height: number }): boolean {
+    return this.props.onRemove !== undefined && height < this.props.minHeight;
+  }
+  private followWidth = _.debounce((): void => {
+    const width = this.div_ref.current?.offsetWidth;
+    // A hidden plot has no width: it keeps the layout it will show again.
+    if (width !== undefined && width > 0 && width !== this.state.width) {
+      this.setState({ width });
     }
   }, 100);
 }

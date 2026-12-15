@@ -307,8 +307,10 @@
 }
 
 textarea.runsSelectionTextarea {
+  flex: 1 1 auto;
   box-sizing: border-box;
   width: 100%;
+  min-width: 48px;
   padding: 3px 8px;
   border: 1px solid var(--hip-rule);
   border-radius: 6px;
@@ -319,6 +321,11 @@ textarea.runsSelectionTextarea {
   line-height: 20px;
   resize: none;
   overflow: hidden;
+}
+
+/* In the header row, the first control to narrow when the row is short. */
+textarea.runsSelectionTextarea[data-minimized="true"] {
+  flex: 0 4 160px;
 }
 
 /*
@@ -387,6 +394,97 @@ textarea.runsSelectionTextarea {
 @media (max-width: 900px) {
   .header {
     flex-wrap: wrap;
+  }
+}
+.more {
+  margin-left: auto;
+}
+.moreRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.moreRow > :last-child {
+  margin-left: auto;
+}
+/*
+ * On a phone: what the selection is and what to do with it in one row, the
+ * legend in the next. The plot's controls are over the plot (see
+ * ParallelPlot), the others in the menu at the end of the first row.
+ */
+@media (max-width: 639.98px) {
+  .wrap {
+    padding: 0 12px;
+  }
+  .header,
+  .header .toolbarSlot {
+    gap: 8px 6px;
+  }
+  .header {
+    padding: 8px 12px;
+    overflow-x: visible;
+  }
+  .header .selectionCount {
+    order: -1;
+    flex-direction: column;
+    gap: 0;
+    min-width: 46px;
+    font-size: 12px;
+    line-height: 15px;
+  }
+  .header .selectionCount strong {
+    font-size: 14px;
+  }
+  .header .logo {
+    order: -2;
+  }
+  textarea.runsSelectionTextarea[data-minimized="true"] {
+    flex: 1 1 120px;
+  }
+  .header .more {
+    order: 1;
+  }
+  .header .lassoSelection,
+  .header .legend {
+    order: 2;
+  }
+  .header .legend {
+    flex: 1 1 100%;
+    padding-left: 0;
+    border-left: 0;
+  }
+  .header .legend > :last-child:not(.legendCategories) {
+    margin-left: auto;
+  }
+  .header .legendGradient {
+    flex-basis: 72px;
+  }
+  .header .toolbarSlot {
+    display: none;
+  }
+  /* A scatter's correlations and the choice of its fit, then the fit in words. */
+  .scatterStats {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 12px 10px;
+  }
+  .scatterFit {
+    order: 1;
+    flex: 1 1 100%;
+  }
+}
+
+/* The first row stays one row on small phones, which know the page by its title. */
+@media (max-width: 379.98px) {
+  .header .logo {
+    display: none;
+  }
+}
+@media (max-width: 359.98px) {
+  .header .legend,
+  .header .legendScale {
+    gap: 6px;
   }
 }
 
@@ -592,6 +690,11 @@ button.lassoClear svg {
 .colorMapOption:has(input:checked) {
   background: var(--hip-brush-fill);
   font-weight: 600;
+}
+@media (pointer: coarse), (max-width: 639.98px) {
+  .colorMapOption {
+    min-height: 40px;
+  }
 }
 .colorMapOption input {
   margin: 0;

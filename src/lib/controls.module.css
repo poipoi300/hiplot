@@ -93,3 +93,47 @@ button.iconButton {
   outline: 2px solid var(--hip-accent);
   outline-offset: -2px;
 }
+
+/* Sized for a fingertip: 40 px, and text a phone does not zoom in on. */
+@media (pointer: coarse), (max-width: 639.98px) {
+  button.button {
+    height: 40px;
+    line-height: 38px;
+  }
+  button.iconButton {
+    width: 40px;
+  }
+  .segmented {
+    height: 40px;
+  }
+  .segmented button {
+    line-height: 38px;
+  }
+  .iconSegmented button,
+  .segmented button.iconSegment {
+    width: 44px;
+  }
+}
+/* The narrowest phones: the plot's row of buttons still fits. */
+@media (max-width: 359.98px) {
+  button.button {
+    gap: 4px;
+    padding: 0 8px;
+  }
+}
+
+/*
+ * Under an open panel or menu on a touch screen, over everything else: the tap
+ * that closes the panel does nothing to what it lands on.
+ */
+.scrim {
+  display: none;
+  position: fixed;
+  z-index: 29;
+  inset: 0;
+}
+@media (pointer: coarse) {
+  .scrim {
+    display: block;
+  }
+}

@@ -8,6 +8,7 @@
 import type React from "react";
 import { useEffect, useId, useRef, useState } from "react";
 import style from "./columnpicker.module.css";
+import { COARSE_POINTER, matchesMedia } from "./media";
 import { Popover } from "./popover";
 
 /** A column a picker offers. */
@@ -178,10 +179,13 @@ function ColumnList({ columns, choice, label, close }: ColumnListProps): React.R
   const listRef = useRef<HTMLDivElement>(null);
   const filterRef = useRef<HTMLInputElement>(null);
 
-  // The panel opens to be typed into. Focusing must not scroll the page,
-  // which would close the panel.
+  // The panel opens to be typed into, except on a touch screen, whose keyboard
+  // would cover the list. Focusing must not scroll the page, which would close
+  // the panel.
   useEffect(() => {
-    filterRef.current?.focus({ preventScroll: true });
+    if (!matchesMedia(COARSE_POINTER)) {
+      filterRef.current?.focus({ preventScroll: true });
+    }
   }, []);
 
   useEffect(() => {

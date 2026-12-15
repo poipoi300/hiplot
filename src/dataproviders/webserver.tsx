@@ -73,14 +73,9 @@ export class RunsSelectionTextArea extends React.Component<TextAreaProps, TextAr
   render() {
     return (
       <textarea
-        style={{
-          height: `${MINIMIZED_HEIGHT_PIXELS}px`,
-          // Once loaded and out of focus it shares the header row, and is the
-          // first control to narrow when the row is short; otherwise it is the row.
-          flex:
-            this.props.minimizeWhenOutOfFocus && !this.props.hasFocus ? "0 4 160px" : "1 1 auto",
-          minWidth: "48px",
-        }}
+        style={{ height: `${MINIMIZED_HEIGHT_PIXELS}px` }}
+        // Once loaded and out of focus it shares the header row; otherwise it is the row.
+        data-minimized={this.props.minimizeWhenOutOfFocus && !this.props.hasFocus}
         ref={this.textarea}
         className={style.runsSelectionTextarea}
         disabled={!this.props.enabled}

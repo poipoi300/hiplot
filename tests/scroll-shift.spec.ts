@@ -309,7 +309,7 @@ test("a sparse plot's scrolled frames draw exposed columns exactly", async ({ pa
 test("the redraw after a scroll settles is a settled frame even when the clock reads early", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 640, height: 480 });
+  await page.setViewportSize({ width: 800, height: 480 });
   await loadParallelBenchmark(
     page,
     { rows: 2000, columns: 20, discrete: false, seed: 20261109 },

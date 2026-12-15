@@ -13,7 +13,8 @@ import { ParamType } from "../types";
 /**
  * An interval along an axis, as positions along its scale's range: 0 at
  * `range()[0]` (the bottom of an upright axis), 1 at `range()[1]`. Positions
- * follow the values, so an interval survives resizing and inverting the axis.
+ * follow the values, so an interval survives inverting the axis and, but for
+ * an axis with an outlier band (see `resizedInterval`), resizing it.
  */
 export interface AxisInterval {
   start: number;
@@ -48,6 +49,22 @@ export function pixelInterval(range: readonly [number, number], span: PixelSpan)
   const a = (span.top - from) / (to - from);
   const b = (span.bottom - from) / (to - from);
   return { start: Math.min(a, b), end: Math.max(a, b) };
+}
+
+/**
+ * The interval that covers the same values once an axis with an outlier band
+ * went from `from` to `to` pixels: the band at the end of the range keeps its
+ * size, so the finite values before it stretch differently than the axis.
+ */
+export function resizedInterval(interval: AxisInterval, from: number, to: number): AxisInterval {
+  const move = (position: number): number => {
+    const pixels = position * from;
+    const finite = from - OUTLIER_BAND_PIXELS;
+    return pixels <= finite
+      ? ((pixels / finite) * (to - OUTLIER_BAND_PIXELS)) / to
+      : 1 - (from - pixels) / to;
+  };
+  return { start: move(interval.start), end: move(interval.end) };
 }
 
 /**
@@ -88,6 +105,79 @@ export function brushesAfterClick(
     return [];
   }
   return Array.from(brushes).filter((brush) => brush.id !== clicked);
+}
+
+/** A brush as drawn: its id and its span in axis pixels. */
+export interface DrawnBrush extends PixelSpan {
+  id: number;
+}
+
+/** How far from a brush edge a press still takes it, outside and inside the brush. */
+export interface EdgeReach {
+  outside: number;
+  inside: number;
+}
+
+/** A mouse points exactly, yet a press just past an edge means the edge. */
+export const MOUSE_EDGE_REACH: EdgeReach = { outside: 8, inside: 3 };
+/** A fingertip covers some 40 pixels and hides the edge it is after. */
+export const TOUCH_EDGE_REACH: EdgeReach = { outside: 28, inside: 14 };
+
+/** Where the edges of one brush are taken from. */
+export interface EdgeBands {
+  id: number;
+  top: PixelSpan;
+  bottom: PixelSpan;
+}
+
+/**
+ * The bands around the edges of brushes sorted from the top. An edge reaches
+ * at most halfway to the next brush, so neither steals the other's, and a
+ * quarter of its own brush, so half of any brush still moves it.
+ */
+export function edgeBands(brushes: ReadonlyArray<DrawnBrush>, reach: EdgeReach): EdgeBands[] {
+  return brushes.map((brush, index) => {
+    const above = index === 0 ? Infinity : Math.max(0, brush.top - brushes[index - 1].bottom);
+    const below =
+      index === brushes.length - 1 ? Infinity : Math.max(0, brushes[index + 1].top - brush.bottom);
+    const inside = Math.min(reach.inside, (brush.bottom - brush.top) / 4);
+    return {
+      id: brush.id,
+      top: {
+        top: brush.top - Math.min(reach.outside, above / 2),
+        bottom: brush.top + inside,
+      },
+      bottom: {
+        top: brush.bottom - inside,
+        bottom: brush.bottom + Math.min(reach.outside, below / 2),
+      },
+    };
+  });
+}
+
+/** The part of a brush a press takes: its body, which moves it, or an edge. */
+export interface BrushPart {
+  id: number;
+  part: "move" | "top" | "bottom";
+}
+
+/** What a press at `position` takes among brushes sorted from the top; null off them all. */
+export function brushPartAt(
+  brushes: ReadonlyArray<DrawnBrush>,
+  position: number,
+  reach: EdgeReach,
+): BrushPart | null {
+  const within = (span: PixelSpan): boolean => span.top <= position && position <= span.bottom;
+  for (const bands of edgeBands(brushes, reach)) {
+    if (within(bands.top)) {
+      return { id: bands.id, part: "top" };
+    }
+    if (within(bands.bottom)) {
+      return { id: bands.id, part: "bottom" };
+    }
+  }
+  const body = brushes.find(within);
+  return body === undefined ? null : { id: body.id, part: "move" };
 }
 
 /** Rounding left in positions computed from pixels or values at the axis ends. */

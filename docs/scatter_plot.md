@@ -37,6 +37,9 @@ The panels and their columns are persisted in the page state (`panels`).
 
 - **Brush zoom**: drag in the XY panel to zoom into a rectangular region.
 - **Reset zoom**: click the plot without dragging.
+- **Touch**: a drag that sets out sideways zooms (or turns a 3D scatter); one
+  that sets out up or down scrolls the page. A drag that stays almost level
+  zooms the X axis alone. A tap zooms out.
 - **Lasso**: ctrl-drag (cmd-drag on a Mac) around points to select them (see
   Lasso selection below). Rows outside the selection are drawn as faint gray
   dots beneath it, so they can be lassoed too.

@@ -9,6 +9,7 @@ import itertools
 import json
 import random
 import re
+import threading
 import typing as tp
 from pathlib import Path
 
@@ -108,16 +109,21 @@ class InlineJsonFetcher:
         return len(self.URI_PREFIX) + current_read_offset
 
 
+# Demos draw from the process-wide generator, and the server loads them on a thread per request.
+_DEMO_RANDOM = threading.Lock()
+
+
 def load_demo(uri: str) -> hip.Experiment:
     if uri in README_DEMOS:
         # Keep demo data deterministic across page reloads/tests while preserving
         # the caller's RNG state outside this function.
-        random_state = random.getstate()
-        try:
-            random.seed(f"hiplot-demo:{uri}")
-            return README_DEMOS[uri]()
-        finally:
-            random.setstate(random_state)
+        with _DEMO_RANDOM:
+            random_state = random.getstate()
+            try:
+                random.seed(f"hiplot-demo:{uri}")
+                return README_DEMOS[uri]()
+            finally:
+                random.setstate(random_state)
     raise hip.ExperimentFetcherDoesntApply()
 
 

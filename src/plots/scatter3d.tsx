@@ -13,8 +13,10 @@ import { devicePixelShift } from "../lib/crisptext";
 import type { Scale } from "../lib/d3_scales";
 import { labelTextFromHtml } from "../lib/escape";
 import { fitColor } from "../lib/fitcolor";
+import { COARSE_POINTER, matchesMedia } from "../lib/media";
 import { columnNotation, formatterFor } from "../lib/numberformat";
 import { mounted } from "../lib/refs";
+import { touchIntent } from "../lib/touch";
 import { planeFit } from "../stats/regression";
 import { type Datapoint, ParamType } from "../types";
 import { LASSO_GESTURE, type ScreenPoint, WheelLatch } from "./lasso";
@@ -121,7 +123,8 @@ interface Scatter3DProps {
 }
 
 /** What a drag does: turn the view or pan it (a lasso is the LassoSurface's). */
-type DragMode = "orbit" | "pan";
+/** What a drag does to the view; a finger's is "undecided" at first, and "scroll" leaves it alone. */
+type DragMode = "orbit" | "pan" | "undecided" | "scroll";
 
 /** The least-squares plane through the selected points, drawn as a grid in the cube. */
 type PlaneState =
@@ -157,7 +160,10 @@ const pointDiameter = (rows: number): number => (rows > 20_000 ? 2.5 : rows > 2_
 const HOVER_DISTANCE = 8;
 
 /** The controls, as the hint under the plot lists them. */
-const CONTROLS_HINT = `Drag to turn · Right-, middle- or Shift-drag to pan · Wheel to zoom · ${LASSO_GESTURE} to lasso · Double-click to reset`;
+const controlsHint = (): string =>
+  matchesMedia(COARSE_POINTER)
+    ? "Drag sideways to turn"
+    : `Drag to turn · Right-, middle- or Shift-drag to pan · Wheel to zoom · ${LASSO_GESTURE} to lasso · Double-click to reset`;
 
 /**
  * A 3D scatter of three columns, drawn with WebGL: drag to turn it,
@@ -399,7 +405,16 @@ export class Scatter3D extends React.Component<Scatter3DProps, Scatter3DState> {
   }
 
   private onPointerDown = (event: React.PointerEvent<HTMLCanvasElement>): void => {
-    this.drag = { mode: this.dragModeOf(event), x: event.clientX, y: event.clientY };
+    // A second finger zooms the page.
+    if (!event.isPrimary) {
+      return;
+    }
+    const finger = event.pointerType === "touch";
+    this.drag = {
+      mode: finger ? "undecided" : this.dragModeOf(event),
+      x: event.clientX,
+      y: event.clientY,
+    };
     event.currentTarget.setPointerCapture(event.pointerId);
     this.clearHover();
   };
@@ -407,12 +422,27 @@ export class Scatter3D extends React.Component<Scatter3DProps, Scatter3DState> {
   private onPointerMove = (event: React.PointerEvent<HTMLCanvasElement>): void => {
     const bounds = event.currentTarget.getBoundingClientRect();
     const drag = this.drag;
+    if (!event.isPrimary) {
+      return;
+    }
     if (drag === null) {
       this.hoverAt(event.clientX - bounds.left, event.clientY - bounds.top);
       return;
     }
     const dx = event.clientX - drag.x;
     const dy = event.clientY - drag.y;
+    if (drag.mode === "undecided") {
+      // Sideways turns the view; up and down scrolls the page, which cancels the pointer.
+      const intent = touchIntent(dx, dy);
+      if (intent !== null) {
+        const mode = intent === "drag" ? "orbit" : "scroll";
+        this.drag = { mode, x: event.clientX, y: event.clientY };
+      }
+      return;
+    }
+    if (drag.mode === "scroll") {
+      return;
+    }
     this.drag = { ...drag, x: event.clientX, y: event.clientY };
     if (drag.mode === "pan") {
       this.setState((state) => ({
@@ -426,6 +456,11 @@ export class Scatter3D extends React.Component<Scatter3DProps, Scatter3DState> {
   private onPointerUp = (event: React.PointerEvent<HTMLCanvasElement>): void => {
     this.drag = null;
     event.currentTarget.releasePointerCapture(event.pointerId);
+  };
+
+  /** The browser scrolls the page with the touch from here on. */
+  private onPointerCancel = (): void => {
+    this.drag = null;
   };
 
   /** A lasso drawn over the view, as the view projects the cube now. */
@@ -526,11 +561,12 @@ export class Scatter3D extends React.Component<Scatter3DProps, Scatter3DState> {
           <canvas
             ref={this.canvasRef}
             role="img"
-            aria-label={`3D scatter plot. ${CONTROLS_HINT}`}
+            aria-label={`3D scatter plot. ${controlsHint()}`}
             style={{ width, height }}
             onPointerDown={this.onPointerDown}
             onPointerMove={this.onPointerMove}
             onPointerUp={this.onPointerUp}
+            onPointerCancel={this.onPointerCancel}
             onPointerLeave={this.clearHover}
             onMouseDown={this.onMouseDown}
             onContextMenu={(event) => event.preventDefault()}
@@ -542,7 +578,7 @@ export class Scatter3D extends React.Component<Scatter3DProps, Scatter3DState> {
             )}
           </svg>
           <div className={style.hint} data-testid="scatter3d-hint">
-            <span>{CONTROLS_HINT}</span>
+            <span>{controlsHint()}</span>
             <span style={{ color: plane.kind === "fit" ? color : undefined }}>
               {plane.kind === "fit"
                 ? `Plane: least squares in axis space, R² ${plane.r2.toFixed(2)}, n ${plane.n}`

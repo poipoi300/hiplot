@@ -18,6 +18,8 @@ import {
 import { type Filter, isLassoSelection } from "./filters";
 import style from "./hiplot.module.css";
 import controls from "./lib/controls.module.css";
+import { matchesMedia, NARROW_SCREEN, watchMedia } from "./lib/media";
+import { Popover } from "./lib/popover";
 import { mounted } from "./lib/refs";
 import type { PersistentState } from "./lib/savedstate";
 import { THEME_CHOICES, type ThemeChoice } from "./lib/theme";
@@ -101,6 +103,17 @@ const REFRESH_ICON = (
   </svg>
 );
 
+/** Three dots: the actions a narrow header keeps in a menu. */
+const MORE_ICON = (
+  <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+    <g fill="currentColor">
+      <circle cx="3" cy="8" r="1.4" />
+      <circle cx="8" cy="8" r="1.4" />
+      <circle cx="13" cy="8" r="1.4" />
+    </g>
+  </svg>
+);
+
 /** Light / Dark / System as icons: the theme, remembered across pages. */
 function ThemeToggle({
   choice,
@@ -152,6 +165,8 @@ interface HeaderBarProps extends IDatasets, HiPlotDataControlProps {
 }
 
 interface HeaderBarState {
+  /** Whether the screen is too narrow for every control: some go in a menu. */
+  narrow: boolean;
   isTextareaFocused: boolean;
   hasTutorial: boolean;
   selectedPct: string;
@@ -167,6 +182,7 @@ export class HeaderBar extends React.Component<HeaderBarProps, HeaderBarState> {
     this.state = {
       isTextareaFocused: false,
       hasTutorial: false,
+      narrow: matchesMedia(NARROW_SCREEN),
       selectedPct: "???",
       selectedPctWeighted: "???",
     };
@@ -215,7 +231,12 @@ export class HeaderBar extends React.Component<HeaderBarProps, HeaderBarState> {
       selectedPctWeighted: pctage.toPrecision(3),
     });
   }
+  private stopWatching: (() => void) | null = null;
+  componentWillUnmount() {
+    this.stopWatching?.();
+  }
   componentDidMount() {
+    this.stopWatching = watchMedia(NARROW_SCREEN, (narrow) => this.setState({ narrow }));
     this.recomputeMetrics();
     this.recomputeSelectedWeightedSum();
   }
@@ -312,20 +333,57 @@ export class HeaderBar extends React.Component<HeaderBarProps, HeaderBarState> {
           hidden={!showControls}
           data-testid="header-toolbar"
         />
-        {showControls && (
-          <div className={style.controlGroup}>
-            <ExportDataCSVBtn {...this.props} />
-            <button
-              type="button"
-              title="Start HiPlot tutorial"
-              className={controls.button}
-              onClick={this.onToggleTutorial.bind(this)}
-            >
-              Help
-            </button>
-          </div>
+        {showControls && !this.state.narrow && (
+          <div className={style.controlGroup}>{this.renderAppActions()}</div>
         )}
       </React.Fragment>
+    );
+  }
+  renderAppActions(done: () => void = () => undefined) {
+    return (
+      <>
+        <ExportDataCSVBtn {...this.props} />
+        <button
+          type="button"
+          title="Start HiPlot tutorial"
+          className={controls.button}
+          onClick={() => {
+            this.onToggleTutorial();
+            done();
+          }}
+        >
+          Help
+        </button>
+      </>
+    );
+  }
+  /** The theme, and on a narrow screen the app's actions too, behind one button. */
+  renderAppControls() {
+    const theme = (
+      <ThemeToggle choice={this.props.themeChoice} onChange={this.props.onThemeChoice} />
+    );
+    if (!this.state.narrow) {
+      return theme;
+    }
+    const loaded = this.props.loadStatus === HiPlotLoadStatus.Loaded;
+    return (
+      <div className={style.more}>
+        <Popover
+          trigger={MORE_ICON}
+          buttonLabel="More"
+          label="More actions"
+          title="Export, help and theme"
+          align="end"
+          testId="more-button"
+        >
+          {(close) => (
+            <div className={style.moreRow}>
+              {loaded && this.renderAppActions(close)}
+              {theme}
+            </div>
+          )}
+        </Popover>
+      </div>
     );
   }
   render() {
@@ -333,7 +391,7 @@ export class HeaderBar extends React.Component<HeaderBarProps, HeaderBarState> {
       <div ref={this.controls_root_ref} className={style.header}>
         <img className={style.logo} src={this.props.dark ? IconSVGW : IconSVG} alt="HiPlot" />
         {this.renderControls()}
-        <ThemeToggle choice={this.props.themeChoice} onChange={this.props.onThemeChoice} />
+        {this.renderAppControls()}
         {this.state.hasTutorial && (
           <HiPlotTutorial
             navbarRoot={this.controls_root_ref}

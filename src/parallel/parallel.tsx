@@ -28,20 +28,39 @@ import {
   type ScaleDomainRange,
   scale_pixels_range,
 } from "../infertypes";
-import { IS_MOBILE } from "../lib/browsercompat";
 import type { RGB } from "../lib/colors";
 import { ColumnPicker, type PickableColumn } from "../lib/columnpicker";
 import controls from "../lib/controls.module.css";
 import { snapTextsToDevicePixels } from "../lib/crisptext";
 import { d3_scale_categorical_ordered } from "../lib/d3_scales";
 import { labelTextFromHtml } from "../lib/escape";
+import { CHEVRON } from "../lib/icons";
+import { COARSE_POINTER, matchesMedia } from "../lib/media";
 import { Popover } from "../lib/popover";
 import { mounted } from "../lib/refs";
 import { ResizableH } from "../lib/resizable";
 import { isNumber, isStringArray, readState } from "../lib/savedstate";
+import { listenTaps } from "../lib/touch";
 import type { HiPlotPluginData } from "../plugin";
 import { type Datapoint, ParamType } from "../types";
 import { HorizontalAutoscroll } from "./autoscroll";
+import {
+  type AxesChoice,
+  type AxesDirection,
+  type AxesLayout,
+  axesChoice,
+  axesDirection,
+  heldScreenHeight,
+  isAxesChoice,
+  isNarrowPlot,
+  labelStep,
+  PLOT_MARGINS,
+  type PlotMargins,
+  stackedHeight,
+  stackedLayout,
+  UPRIGHT_HEIGHT,
+  uprightHeight,
+} from "./axesdirection";
 import {
   type AxisStyle,
   type AxisValue,
@@ -52,20 +71,28 @@ import {
   tickCountFor,
   valueFormatter,
 } from "./axisformat";
+import { listenAxisTouches } from "./axistouch";
 import { BrushSelection, type SelectionResult } from "./brush_selection";
 import {
   type AxisBrush,
+  type BrushPart,
   brushesAfterClick,
+  brushPartAt,
   coversWholeAxis,
+  type DrawnBrush,
+  edgeBands,
   intervalPixels,
   isSavedBrushes,
   isSavedPositions,
+  MOUSE_EDGE_REACH,
   mergeBrushes,
   type PixelSpan,
   pixelInterval,
+  resizedInterval,
   type SavedBrushes,
   savedBrushFor,
   savedBrushIntervals,
+  TOUCH_EDGE_REACH,
 } from "./brushes";
 import { categoryTagTexts, placeBrushTags, type TagTexts } from "./brushtags";
 import { ContinuousRenderer } from "./continuous_renderer";
@@ -107,6 +134,10 @@ interface ParallelPlotState {
   /** Axes flipped by hand to high values at the top; they override the color orientation. */
   upright: Set<string>;
   dimensions: Array<string>;
+  /** Which way the axes run, as picked; "auto" follows the plot's width. */
+  axes: AxesChoice;
+  /** Whether the plot is too narrow for vertical axes and a full toolbar. */
+  narrow: boolean;
   lineShape: LineShape;
   /** Exact or bounded all-row density rendering (see performance.ts). */
   renderQuality: RenderQuality;
@@ -121,7 +152,8 @@ interface ParallelPlotState {
 }
 
 interface PPlotInternal {
-  redraw_axis: () => void;
+  /** Draws the axes anew; true when their widest label moved them: the lines must follow. */
+  redraw_axis: () => boolean;
   /**
    * Recomputes the selection from the brushes; `publish` hands it to HiPlot.
    * Resolves once the selection is drawn, or replaced by a newer one.
@@ -154,11 +186,6 @@ export interface ParallelPlotDisplayData {
 
 export interface ParallelPlotData extends HiPlotPluginData, ParallelPlotDisplayData {}
 
-/** A brush as drawn: its id and its span in axis pixels. */
-interface DrawnBrush extends PixelSpan {
-  id: number;
-}
-
 /**
  * A brush gesture on one axis: drawing a new brush from an empty part of the
  * axis, moving a brush by its band, or resizing it by its top or bottom edge.
@@ -168,18 +195,16 @@ interface BrushGesture {
   kind: "create" | "move" | "top" | "bottom";
   /** The brush the gesture draws or changes. */
   brushId: number;
-  /** Pointer position where the gesture started, in axis pixels. */
+  /** Where the pointer started, in axis pixels; it may be past the end of the axis. */
   origin: number;
   /** The span of the brush when the gesture started; null for a new brush. */
   initial: PixelSpan | null;
-  /** Whether the pointer has moved past the click tolerance. */
+  /** The brushes of the axis when the gesture started. */
+  before: ReadonlyArray<AxisBrush>;
+  /** Whether the pointer has moved past the click tolerance; a finger always has. */
   moved: boolean;
-}
-
-/** An axis title being long-pressed on a touch screen. */
-interface LongPress {
-  timer: number | null;
-  fired: boolean;
+  /** Made with a finger, which covers what it points at. */
+  touch: boolean;
 }
 
 /** Whether an element is a brush overlay or resize handle, where brushes are drawn or resized. */
@@ -308,8 +333,16 @@ const TITLE_HIT_PADDING = 6;
 const GRIP_OFFSET_Y = -9;
 /** Width of the band brushes are drawn in, centred on the axis line. */
 const BRUSH_WIDTH = 38;
-/** Height of the band along each brush edge that resizes it. */
-const BRUSH_HANDLE_PIXELS = 6;
+/** The bar that shows a finger where a brush edge is held: its thickness and length. */
+const EDGE_GRIP_THICKNESS = 4;
+const EDGE_GRIP_LENGTH = 18;
+/** The cross of a picked brush, and how far along the axis a tap still hits it. */
+const REMOVE_RADIUS = 10;
+const REMOVE_TAP_REACH = 20;
+/** A tap this close to a brush is on it; farther, it is beside it. */
+const TAP_REACH = { outside: 10, inside: 0 };
+/** Between a fingertip on the axis and the tags it pushes aside. */
+const FINGER_CLEARANCE = 26;
 /**
  * A press that moves less than this is a click: on a brush, it removes the
  * brush; elsewhere on the axis, every brush of the axis.
@@ -339,12 +372,52 @@ const BRUSH_TAG_FONT_PIXELS = 11.5;
 const BRUSH_TAG_FONT_WEIGHT = 600;
 
 /**
+ * Horizontal axes: their titles read along the axis, above its low end, after
+ * the grip; flow badges go between them and the axis line, tick labels under it.
+ */
+const STACKED_TITLE_X = -25;
+const STACKED_TITLE_START = 18;
+const STACKED_TITLE_HIT_HEIGHT = 26;
+const STACKED_TICK_BASELINE = 22;
+/** The font of tick labels, as parallel.module.css sets it. */
+const TICK_FONT_PIXELS = 11;
+const TICK_FONT_WEIGHT = 400;
+/** d3 drops tick labels by 0.32em, to center them on their tick. */
+const TICK_FONT_DESCENT = 0.32 * TICK_FONT_PIXELS;
+const STACKED_BADGE_X = -9;
+/**
+ * Brushes on a horizontal axis are slimmer, clear of its title and its tick
+ * labels. The band that takes the pointer reaches from under the title to
+ * under the tick labels.
+ */
+const STACKED_BRUSH_WIDTH = 24;
+const STACKED_BAND_X = -12;
+/** The smallest move of a brush edge along a horizontal axis that its tag tells. */
+const STACKED_TAG_STEP_PIXELS = 3;
+/** Space between two tick labels along a horizontal axis. */
+const STACKED_LABEL_GAP = 8;
+/** Category labels along a horizontal axis are not cut shorter than this. */
+const STACKED_LABEL_MIN_PIXELS = 48;
+/**
+ * The square a finger takes a grip by, from the middle of the grip. It stops
+ * short of the title of a horizontal axis, where a swipe scrolls, and of the
+ * brush band of a vertical one.
+ */
+const GRIP_TOUCH_SIZE = 40;
+const GRIP_TOUCH_REACH: Record<AxesDirection, { left: number; top: number }> = {
+  horizontal: { left: -32, top: -20 },
+  vertical: { left: -26, top: -31 },
+};
+
+/**
  * Horizontal layout. Tick labels sit `TICK_LABEL_OFFSET` left of their axis
  * and are cut to `TICK_LABEL_MAX_PIXELS`; neighboring axes stay at least
  * `AXIS_GAP` clear of the widest one, the plot scrolls sideways when they do
  * not fit, and the last axis keeps room for its whole title.
  */
 const TICK_LABEL_OFFSET = 9;
+/** The shortest a plot of horizontal axes is dragged to: about two of its axes. */
+const MIN_STACKED_PLOT_PIXELS = 160;
 /** Duration of the axis transitions after reordering, rescaling or inverting. */
 const AXIS_TRANSITION_MS = 720;
 const TICK_LABEL_MAX_PIXELS = 140;
@@ -415,6 +488,22 @@ export function fitWithMeasure(
 }
 
 /**
+ * The height of the browser's window. On a phone it is the screen's: the room
+ * inside follows the address bar. In a notebook's frame, which is as tall as
+ * the plots in it, only the whole window's says something.
+ */
+function windowHeight(touch: boolean): number {
+  if (touch) {
+    return window.screen.height;
+  }
+  return window.parent === window ? window.innerHeight : window.outerHeight;
+}
+
+/** Width of the tag reading `text`, cut to its longest. */
+const tagWidth = (text: string, measure: (text: string) => number): number =>
+  fitWithMeasure(text, BRUSH_TAG_MAX_PIXELS, measure).width + 2 * BRUSH_TAG_PADDING;
+
+/**
  * Flow badges: on a categorical axis next to a brushed one, a pill right of
  * each category with an arrow pointing the way the selection flows and the
  * number of selected rows through the category.
@@ -424,16 +513,22 @@ const FLOW_BADGE_PADDING = 5;
 const FLOW_BADGE_OFFSET = 7;
 const FLOW_ARROW_WIDTH = 8;
 const FLOW_ARROW_GAP = 4;
-/** Badges closer than this to the one above are left out, so they never overlap. */
+/** Badges closer than this to the one above are left out, as are ones that would overlap. */
 const FLOW_BADGE_MIN_GAP = FLOW_BADGE_HEIGHT + 2;
 /** The badge font, as parallel.module.css sets it on .flowCount. */
 const FLOW_FONT_PIXELS = 10.5;
 const FLOW_FONT_WEIGHT = 600;
 
+const badgeWidth = (text: string, measure: (text: string) => number): number =>
+  2 * FLOW_BADGE_PADDING + FLOW_ARROW_WIDTH + FLOW_ARROW_GAP + measure(text);
+
 interface FlowBadge {
   category: string;
   y: number;
-  count: number;
+  text: string;
+  width: number;
+  /** Where it starts, from the point of the axis it belongs to. */
+  left: number;
   from: FlowAxis["from"];
 }
 
@@ -452,8 +547,9 @@ interface BrushTag {
 const LINE_WIDTH = 1;
 const HIGHLIGHT_WIDTH = 2.5;
 const HALO_WIDTH = 7;
-/** How far the pointer may be from a line to pick it. */
+/** How far the pointer, or a fingertip, may be from a line to pick it. */
 const HOVER_DISTANCE_PIXELS = 5;
+const TAP_DISTANCE_PIXELS = 16;
 
 /** Bin key of the deselected rows in the Canvas 2D fallback. */
 const CONTEXT_BIN = -1;
@@ -479,6 +575,34 @@ const CONTEXT_ALPHA_LIGHT = 0.28;
 const CONTEXT_ALPHA_DARK = 0.34;
 
 export type LineShape = "curved" | "straight";
+
+const AXES_TITLES: Record<AxesDirection, string> = {
+  vertical: "Vertical axes, side by side",
+  horizontal: "Horizontal axes, stacked down the page",
+};
+/** The directions a user picks, drawn as the axes they make. */
+const AXES_ICONS: Record<AxesDirection, React.ReactElement> = {
+  vertical: (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+      <path
+        d="M3 2.5v11M8 2.5v11M13 2.5v11"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+      />
+    </svg>
+  ),
+  horizontal: (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+      <path
+        d="M2.5 3h11M2.5 8h11M2.5 13h11"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+      />
+    </svg>
+  ),
+};
 
 /** The line shapes a user picks, drawn as the lines they make. */
 const LINE_SHAPE_ICONS = {
@@ -517,18 +641,14 @@ const MAX_LINES_PER_FRAME = 50_000;
 /** Row counts in the toolbar. */
 const COUNT_FORMAT = new Intl.NumberFormat("en-US");
 
-const TOP_MARGIN_PIXELS = 120;
-const H_MARGIN_PIXELS = 20;
 export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlotState> {
-  /** Lays the plot out again, now (relayout) or once resizing settles (on_resize). */
-  relayout: (() => void) | null = null;
-  on_resize: (() => void) | null = null;
-  m = [
-    TOP_MARGIN_PIXELS, // top
-    H_MARGIN_PIXELS * 0.25, // right
-    TOP_MARGIN_PIXELS * 0.125, // bottom
-    H_MARGIN_PIXELS * 1.75, // left
-  ]; // Margins
+  /** Margins in plot coordinates (see axesdirection.ts): top, right, bottom, left. */
+  get m(): PlotMargins {
+    return PLOT_MARGINS[this.direction];
+  }
+  /** The plot's frame on screen, without its scrollbar. */
+  frame = { width: 0, height: 0 };
+  private scrollbarHeight = 0;
   // Available space minus margins
   w = 0;
   h = 0;
@@ -596,12 +716,13 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
 
   // Rendering
   root_ref = React.createRef<HTMLDivElement>();
+  resizable_ref = React.createRef<ResizableH>();
   /**
-   * The plot scrolls virtually: it stays at the frame's width and draws the
+   * The plot scrolls virtually: it stays at the frame's size and draws the
    * part of the axes in view, shifted by `scrollLeft`, so only what is on
-   * screen is painted and drawn. A scrollbar under it, over a spacer as wide
-   * as all the axes, sets the offset; so do horizontal wheel and trackpad
-   * gestures over the plot.
+   * screen is painted and drawn. It sticks inside a scroller, over a spacer
+   * as long as all the axes: the scroller's offset is the axes' offset, so
+   * swipes over the plot, its scrollbar and the wheel all scroll the axes.
    */
   plot_ref = React.createRef<HTMLDivElement>();
   scroller_ref = React.createRef<HTMLDivElement>();
@@ -638,6 +759,8 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
   /** Draws, moves, resizes and removes brushes on the axis it is called on. */
   private brushDrag = d3
     .drag<SVGGElement, string, d3.SubjectPosition>()
+    // Fingers have gestures of their own (see axistouch.ts).
+    .touchable(() => false)
     .subject((event: d3.D3DragEvent<SVGGElement, string, d3.SubjectPosition>) => ({
       x: event.x,
       y: event.y,
@@ -650,7 +773,42 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
     )
     .on("end", () => this.endBrushGesture());
 
-  private longPresses = new WeakMap<SVGTextElement, LongPress>();
+  /** Which way the axes run now. */
+  get direction(): AxesDirection {
+    return axesDirection(this.state.axes, this.state.narrow);
+  }
+
+  private get horizontal(): boolean {
+    return this.direction === "horizontal";
+  }
+
+  /** A plot coordinate's place on screen, in pixels from the frame's corner. */
+  private onScreen({ x, y }: LinePoint): { left: number; top: number } {
+    const across = x + this.m[3] - this.scrollLeft;
+    const along = y + this.m[0];
+    return this.horizontal
+      ? { left: this.frame.width - along, top: across }
+      : { left: across, top: along };
+  }
+
+  /** The heights the user gave the plot, which a remounted one keeps. */
+  private get givenHeights(): Partial<Record<AxesDirection, number>> {
+    this.props.window_state.heights ??= {};
+    return this.props.window_state.heights;
+  }
+
+  /** The height of a plot of `count` axes: the one it was dragged to, or one that suits them. */
+  private heightFor(direction: AxesDirection, count: number, width: number): number {
+    const given = this.givenHeights[direction];
+    if (given !== undefined) {
+      return given;
+    }
+    const touch = matchesMedia(COARSE_POINTER);
+    const screenHeight = heldScreenHeight(window.screen, windowHeight(touch), width);
+    return direction === "horizontal"
+      ? stackedHeight(count, screenHeight)
+      : uprightHeight(screenHeight, touch);
+  }
 
   /** The brushes of one axis as drawn, from the top. */
   brushSpans(dimension: string): DrawnBrush[] {
@@ -724,13 +882,10 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
   constructor(props: ParallelPlotData) {
     super(props);
     this.state = {
-      height: readState(
-        props.persistentState,
-        "height",
-        isNumber,
-        props.window_state.height ?? 600,
-      ),
-      width: 0, // Will be initialized to element width
+      // Both follow the element once it is mounted.
+      height: UPRIGHT_HEIGHT,
+      width: 0,
+      narrow: false,
       order: readState(props.persistentState, "order", isStringArray, props.order ?? []),
       hide: new Set(
         readState(
@@ -745,6 +900,7 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
       ),
       upright: new Set(readState(props.persistentState, "upright", isStringArray, [])),
       dimensions: [],
+      axes: readState(props.persistentState, "axes", isAxesChoice, "auto"),
       lineShape:
         readState(props.persistentState, "lineShape", isLineShape, "curved") === "straight"
           ? "straight"
@@ -781,6 +937,7 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
     this.cancelBrushPreparation();
     this.sendBrushExtents.cancel();
     this.fitTickLabelsAfterTransition.cancel();
+    this.on_resize.cancel();
     if (this.scrollFrame !== null) {
       cancelAnimationFrame(this.scrollFrame);
     }
@@ -806,8 +963,13 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
       this.maskMemo = null;
       this.drawnSelection = this.props.rows_selected;
     }
-    if (prevState.height !== this.state.height || prevState.width !== this.state.width) {
-      this.on_resize?.();
+    const turned =
+      this.pplot !== null && axesDirection(prevState.axes, prevState.narrow) !== this.direction;
+    if (
+      !turned &&
+      (prevState.height !== this.state.height || prevState.width !== this.state.width)
+    ) {
+      this.on_resize();
     }
     // Scales first: laying the axes out reads the scale of every dimension,
     // including the ones just shown.
@@ -836,6 +998,12 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
       });
     }
     if (prevState.dimensions !== this.state.dimensions && this.dimensions_dom !== null) {
+      if (
+        this.brushGesture !== null &&
+        !this.state.dimensions.includes(this.brushGesture.dimension)
+      ) {
+        this.callOffTouch();
+      }
       this.dimensions_dom.filter((p) => this.state.dimensions.indexOf(p) === -1).remove();
       this.dimensions_dom = this.dimensions_dom.filter(
         (p) => this.state.dimensions.indexOf(p) !== -1,
@@ -864,9 +1032,9 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
           this.brushes.delete(dimension);
         }
         this.commitBrushes();
-      } else if (this.lastFlow !== null) {
+      } else {
         // Which axes neighbor a brush changed with the order.
-        this.updateFlowBadges(this.lastFlow.brushed, this.lastFlow.mask);
+        this.drawFlowBadgesAgain();
       }
     }
     // Highlight polylines
@@ -900,8 +1068,13 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
     }
     // Dimension added - redraw missing axis
     const oldDimsSet = new Set(prevState.dimensions);
-    if (this.pplot && !this.state.dimensions.every((value) => oldDimsSet.has(value))) {
-      this.pplot.redraw_axis();
+    if (
+      this.pplot &&
+      !turned &&
+      !this.state.dimensions.every((value) => oldDimsSet.has(value)) &&
+      this.pplot.redraw_axis()
+    ) {
+      this.redrawLines();
     }
     if (
       this.pplot &&
@@ -913,6 +1086,7 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
     // Rescale to new dataset domain
     if (this.pplot && prevProps.params_def !== this.props.params_def) {
       this.brush_clear_all();
+      this.underlineInvertedTitles();
       this.update_ticks();
       this.cancelDrawing();
     }
@@ -923,7 +1097,9 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
     ) {
       this.dropBrushesReplacedByLasso();
     }
-    if (
+    if (turned) {
+      this.turnAxes();
+    } else if (
       selectionChanged ||
       prevProps.color_binning !== this.props.color_binning ||
       prevProps.color_mode !== this.props.color_mode ||
@@ -937,7 +1113,6 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
     ) {
       this.redrawLines();
     }
-    this.props.window_state.height = this.state.height;
     // Saved last, once the change applied: a display rebuilt after an error
     // starts from the last state that worked.
     if (prevState.invert !== this.state.invert) {
@@ -955,18 +1130,59 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
     if (prevState.lineShape !== this.state.lineShape) {
       this.props.persistentState.set("lineShape", this.state.lineShape);
     }
+    if (prevState.axes !== this.state.axes) {
+      this.props.persistentState.set("axes", this.state.axes);
+    }
     if (prevState.order !== this.state.order) {
       this.props.persistentState.set("order", this.state.order);
     }
   }
+  /**
+   * Lays the plot out and draws it for the other direction of its axes. The
+   * state has that direction's height already (see `heightFor`). Brushes are
+   * positions along the axes, so they stay.
+   */
+  private turnAxes(): void {
+    this.callOffTouch();
+    mounted(this.resizable_ref).setHeight(this.state.height);
+    const scroller = mounted(this.scroller_ref);
+    scroller.scrollLeft = 0;
+    scroller.scrollTop = 0;
+    this.clearHover();
+    this.on_resize.cancel();
+    this.compute_dimensions();
+    this.pplot?.redraw_axis();
+    this.redrawLines();
+    this.props.sendMessage("height_changed", () => null);
+  }
+
+  /** Lays the plot out again for its size, and draws it. */
+  private relayout = (): void => {
+    this.layOut();
+    this.drawFlowBadgesAgain();
+    this.redrawLines();
+    this.props.sendMessage("height_changed", () => null);
+  };
+  /** Once resizing settles. */
+  private on_resize = _.debounce(this.relayout, 100);
+
+  /** Places everything but the lines for the plot's size and its widest tick label. */
+  private layOut(): void {
+    this.compute_dimensions();
+    this.dimensions_dom
+      ?.attr("transform", (d) => `translate(${this.xPosition(d)})`)
+      .each((dimension, index, nodes) => {
+        d3.select(nodes[index])
+          .select<SVGGElement>(`.${pstyle.axis}`)
+          .call(this.get_axis(dimension));
+      });
+    this.updateAxisTitlesAnglesAndFontSize();
+    this.fitTickLabels();
+    this.drawBrushes();
+  }
   /** Whether a brush or an axis is being dragged (see `draftFrame`). */
   private interacting = false;
 
-  /**
-   * A press on an axis's brush band: on a brush edge it resizes the brush, on
-   * a brush it moves it, elsewhere it draws a new brush. Nothing changes until
-   * the pointer moves past the click tolerance.
-   */
   private startBrushGesture(
     event: d3.D3DragEvent<SVGGElement, string, d3.SubjectPosition>,
     dimension: string,
@@ -975,39 +1191,140 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
     if (!(target instanceof Element)) {
       throw new Error("A brush gesture started outside the brush band");
     }
+    const band = target.closest("[data-brush-id]");
+    if (band === null) {
+      this.beginBrush(dimension, event.y, null, false);
+      return;
+    }
+    const edge = target.getAttribute("data-edge");
+    this.beginBrush(
+      dimension,
+      event.y,
+      {
+        id: Number(band.getAttribute("data-brush-id")),
+        part: edge === "top" || edge === "bottom" ? edge : "move",
+      },
+      false,
+    );
+  }
+
+  /**
+   * A press at `y` on an axis's brush band: on a brush edge it resizes the
+   * brush, on a brush it moves it, elsewhere (`pressed` null) it draws a new
+   * brush. Nothing changes until the pointer moves past the click tolerance;
+   * a finger already has, so its gestures never end as clicks.
+   */
+  private beginBrush(
+    dimension: string,
+    y: number,
+    pressed: BrushPart | null,
+    touch: boolean,
+  ): void {
     this.interacting = true;
+    this.letGoOfBrush();
     this.focusDimension = dimension;
     this.cancelBrushPreparation();
     this.clearHover();
     this.props.context_menu_ref?.current?.hide();
-    const origin = Math.max(0, Math.min(this.h, event.y));
-    const band = target.closest("[data-brush-id]");
-    if (band === null) {
+    const gesture = {
+      dimension,
+      origin: y,
+      before: this.brushes.get(dimension) ?? [],
+      moved: touch,
+      touch,
+    };
+    if (pressed === null) {
       this.brushGesture = {
-        dimension,
+        ...gesture,
         kind: "create",
         brushId: this.nextBrushId++,
-        origin,
         initial: null,
-        moved: false,
       };
       return;
     }
-    const brushId = Number(band.getAttribute("data-brush-id"));
-    const initial = this.brushSpans(dimension).find((span) => span.id === brushId);
+    const initial = this.brushSpans(dimension).find((span) => span.id === pressed.id);
     if (initial === undefined) {
-      throw new Error(`Brush ${brushId} is not on axis ${dimension}`);
+      throw new Error(`Brush ${pressed.id} is not on axis ${dimension}`);
     }
-    const edge = target.getAttribute("data-edge");
-    this.brushGesture = {
-      dimension,
-      kind: edge === "top" || edge === "bottom" ? edge : "move",
-      brushId,
-      origin,
-      initial,
-      moved: false,
-    };
+    this.brushGesture = { ...gesture, kind: pressed.part, brushId: pressed.id, initial };
     this.drawBrushes(dimension);
+  }
+
+  /** The gestures of one finger on the brush band of an axis. */
+  private listenBrushTouches(band: SVGGElement, dimension: string): void {
+    listenAxisTouches(band, {
+      direction: () => this.direction,
+      position: (touch) => d3.pointer(touch, mounted(this.svgg_ref))[1],
+      start: (y) =>
+        this.beginBrush(
+          dimension,
+          y,
+          brushPartAt(this.brushSpans(dimension), y, TOUCH_EDGE_REACH),
+          true,
+        ),
+      move: (y) => this.continueBrushGesture(y),
+      end: () => this.endBrushGesture(),
+      cancel: () => this.cancelBrushGesture(),
+      tap: (y) => this.tapAxis(dimension, y),
+    });
+  }
+
+  /**
+   * A tap on an axis picks the brush under it, which then shows its tags over
+   * the others' and a cross; a tap on the cross removes the brush, and one
+   * beside the brushes lets go. A finger misses too often for a tap to remove
+   * a brush at once, as a click does.
+   */
+  private tapAxis(dimension: string, y: number): void {
+    const spans = this.brushSpans(dimension);
+    const tapped = brushPartAt(spans, y, TAP_REACH);
+    if (tapped === null) {
+      this.letGoOfBrush();
+      return;
+    }
+    const span = spans.find(({ id }) => id === tapped.id);
+    const onCross =
+      span !== undefined && Math.abs(y - (span.top + span.bottom) / 2) <= REMOVE_TAP_REACH;
+    const picked = this.pickedBrush;
+    if (onCross && picked?.dimension === dimension && picked.id === tapped.id) {
+      this.pickedBrush = null;
+      this.setAxisBrushes(
+        dimension,
+        brushesAfterClick(this.brushes.get(dimension) ?? [], tapped.id),
+      );
+      this.commitBrushes();
+      return;
+    }
+    this.pickedBrush = { dimension, id: tapped.id };
+    this.drawBrushes();
+  }
+
+  /** Lets go of the brush a tap picked, if any. */
+  private letGoOfBrush(): void {
+    if (this.pickedBrush !== null) {
+      this.pickedBrush = null;
+      this.drawBrushes();
+    }
+  }
+
+  /** Takes back a brush gesture the browser called off: the axis is as it was before. */
+  private cancelBrushGesture(): void {
+    const gesture = this.brushGesture;
+    if (gesture === null) {
+      throw new Error("A brush gesture was called off before it started");
+    }
+    this.brushGesture = null;
+    this.interacting = false;
+    this.cancelBrushMove();
+    this.setAxisBrushes(gesture.dimension, gesture.before);
+    this.commitBrushes();
+  }
+
+  /** Takes back the brush under a finger whose brush band goes away: it hears no more of it. */
+  private callOffTouch(): void {
+    if (this.brushGesture?.touch === true) {
+      this.cancelBrushGesture();
+    }
   }
 
   /** Follows the pointer at `y` (axis pixels), coalescing moves while rendering is busy. */
@@ -1024,15 +1341,19 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
     const { initial } = gesture;
     let span: PixelSpan;
     if (initial === null) {
-      span = { top: Math.min(gesture.origin, pointer), bottom: Math.max(gesture.origin, pointer) };
+      const start = Math.max(0, Math.min(this.h, gesture.origin));
+      span = { top: Math.min(start, pointer), bottom: Math.max(start, pointer) };
     } else if (gesture.kind === "move") {
       const height = initial.bottom - initial.top;
       const top = Math.max(0, Math.min(this.h - height, initial.top + y - gesture.origin));
       span = { top, bottom: top + height };
     } else {
-      // The opposite edge stays; dragging past it turns the brush over, as d3's brushes do.
-      const anchor = gesture.kind === "top" ? initial.bottom : initial.top;
-      span = { top: Math.min(anchor, pointer), bottom: Math.max(anchor, pointer) };
+      // The edge moves as far as the pointer, which may have taken it from beside it; the
+      // opposite edge stays, and dragging past it turns the brush over, as d3's brushes do.
+      const [taken, anchor] =
+        gesture.kind === "top" ? [initial.top, initial.bottom] : [initial.bottom, initial.top];
+      const edge = Math.max(0, Math.min(this.h, taken + y - gesture.origin));
+      span = { top: Math.min(anchor, edge), bottom: Math.max(anchor, edge) };
     }
     const interval = pixelInterval(this.yscale[gesture.dimension].range(), span);
     const others = (this.brushes.get(gesture.dimension) ?? []).filter(
@@ -1070,6 +1391,14 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
       gesture.dimension,
       brushes.filter((brush) => brush.end > brush.start),
     );
+    if (gesture.touch) {
+      // The finger is gone but its brush stays picked: its tags and its cross show.
+      const drawn = brushes.find((brush) => brush.id === gesture.brushId);
+      const kept = (this.brushes.get(gesture.dimension) ?? []).find(
+        (brush) => drawn !== undefined && brush.start <= drawn.start && drawn.end <= brush.end,
+      );
+      this.pickedBrush = kept === undefined ? null : { dimension: gesture.dimension, id: kept.id };
+    }
     this.commitBrushes();
   }
 
@@ -1167,27 +1496,34 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
     });
   }
 
-  /** The brush under the pointer, highlighted with its tags while no gesture runs. */
+  /** The brush under the mouse, highlighted with its tags while no gesture runs. */
   private hoveredBrush: { dimension: string; id: number } | null = null;
+  /** The brush a finger picked, highlighted with a cross until it lets go or a mouse takes over. */
+  private pickedBrush: { dimension: string; id: number } | null = null;
 
   /**
    * The brush of an axis being interacted with: the one a gesture draws,
-   * moves or resizes, else the one under the pointer. It and its tags are
-   * highlighted, and the other tags of its axis dimmed, so that it is clear
-   * which tags belong to it where brushes overlap.
+   * moves or resizes, else the one under the pointer, else the one a finger
+   * picked.
    */
   private activeBrush(dimension: string): number | null {
     const gesture = this.brushGesture;
     if (gesture !== null) {
       return gesture.dimension === dimension ? gesture.brushId : null;
     }
-    const hovered = this.hoveredBrush;
-    return hovered !== null && hovered.dimension === dimension ? hovered.id : null;
+    const active = this.hoveredBrush ?? this.pickedBrush;
+    if (active === null || active.dimension !== dimension) {
+      return null;
+    }
+    // It may have gone since, with "Reset brushes" or a lasso.
+    const exists = (this.brushes.get(dimension) ?? []).some((brush) => brush.id === active.id);
+    return exists ? active.id : null;
   }
 
   private hoverBrush(dimension: string, id: number, entered: boolean): void {
     const hovered = this.hoveredBrush;
     if (entered) {
+      this.letGoOfBrush();
       this.hoveredBrush = { dimension, id };
     } else if (hovered !== null && hovered.dimension === dimension && hovered.id === id) {
       this.hoveredBrush = null;
@@ -1242,10 +1578,24 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
       this.brushMoveFrame = null;
     }
   }
+  /** The plot's frame was dragged to another height, or its column changed width. */
   onResize = (height: number, width: number): void => {
-    if (this.state.height !== height || this.state.width !== width) {
-      this.setState({ height: height, width: width });
+    if (this.state.height === height && this.state.width === width) {
+      return;
     }
+    if (this.state.height !== height) {
+      this.givenHeights[this.direction] = height;
+    }
+    const narrow = isNarrowPlot(width, this.state.narrow);
+    const direction = axesDirection(this.state.axes, narrow);
+    this.setState({
+      width,
+      narrow,
+      height:
+        direction === this.direction
+          ? height
+          : this.heightFor(direction, this.state.dimensions.length, width),
+    });
   };
 
   get_axis(d: string): d3.Axis<AxisValue> {
@@ -1277,52 +1627,101 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
           icon: LINE_SHAPE_ICONS.straight,
         },
       ];
-    const toolbar = (
-      <div className={pstyle.toolbar}>
-        <fieldset className={controls.segmented} aria-label="Line shape">
-          {shapes.map(({ shape, label, title, icon }) => (
-            <button
-              key={shape}
-              type="button"
-              title={
-                this.continuousMode() && shape === "curved"
-                  ? "Curved: pair-local eased density; exact highlights retain the original spline"
-                  : title
-              }
-              aria-label={label}
-              aria-pressed={this.state.lineShape === shape}
-              className={icon === undefined ? undefined : controls.iconSegment}
-              onClick={() => this.setState({ lineShape: shape })}
-            >
-              {icon ?? label}
-            </button>
-          ))}
-        </fieldset>
-        {this.renderQualityControl()}
-        <ColumnPicker
-          columns={this.pickableColumns()}
-          shown={new Set(this.state.dimensions)}
-          onShow={(names) => this.setColumnsShown(names, true)}
-          onHide={(names) => this.setColumnsShown(names, false)}
-        />
-        <button
-          type="button"
-          className={controls.button}
-          disabled={!this.state.brushed}
-          title="Clear every brush and select all rows"
-          onClick={() => this.brush_clear_all()}
+    const lineShapes = (
+      <fieldset className={controls.segmented} aria-label="Line shape">
+        {shapes.map(({ shape, label, title, icon }) => (
+          <button
+            key={shape}
+            type="button"
+            title={
+              this.continuousMode() && shape === "curved"
+                ? "Curved: pair-local eased density; exact highlights retain the original spline"
+                : title
+            }
+            aria-label={label}
+            aria-pressed={this.state.lineShape === shape}
+            className={icon === undefined ? undefined : controls.iconSegment}
+            onClick={() => this.setState({ lineShape: shape })}
+          >
+            {icon ?? label}
+          </button>
+        ))}
+      </fieldset>
+    );
+    const columns = (
+      <ColumnPicker
+        columns={this.pickableColumns()}
+        shown={new Set(this.state.dimensions)}
+        onShow={(names) => this.setColumnsShown(names, true)}
+        onHide={(names) => this.setColumnsShown(names, false)}
+      />
+    );
+    const reset = (
+      <button
+        type="button"
+        className={controls.button}
+        disabled={!this.state.brushed}
+        title="Clear every brush and select all rows"
+        onClick={() => this.brush_clear_all()}
+      >
+        Reset brushes
+      </button>
+    );
+    const { narrow } = this.state;
+    const touch = matchesMedia(COARSE_POINTER);
+    const toolbar = narrow ? (
+      // Over the plot rather than in the header: in reach, and whole on a phone.
+      <div className={`${pstyle.toolbar} ${pstyle.toolbarInline}`} data-testid="plot-toolbar">
+        {columns}
+        {reset}
+        <Popover
+          trigger={
+            <>
+              View
+              {CHEVRON}
+            </>
+          }
+          label="How the plot is drawn"
+          title="Axes direction, line shape and drawing quality"
+          align="end"
+          testId="plot-view-button"
         >
-          Reset brushes
-        </button>
+          {(close) => (
+            <>
+              <div className={pstyle.viewRow}>
+                <span>Axes</span>
+                {this.renderAxesControl(close)}
+              </div>
+              <div className={pstyle.viewRow}>
+                <span>Lines</span>
+                {lineShapes}
+              </div>
+              {this.renderQualityChoices(close)}
+            </>
+          )}
+        </Popover>
+      </div>
+    ) : (
+      <div className={pstyle.toolbar}>
+        {(touch || this.horizontal) && this.renderAxesControl()}
+        {lineShapes}
+        {this.renderQualityControl()}
+        {columns}
+        {reset}
       </div>
     );
     const slot = this.props.header_toolbar;
     return (
       <>
-        {slot === undefined ? toolbar : slot !== null && createPortal(toolbar, slot)}
+        {slot === undefined || narrow ? toolbar : slot !== null && createPortal(toolbar, slot)}
         <ResizableH
+          ref={this.resizable_ref}
           initialHeight={this.state.height}
-          minHeight={this.m[0] + this.m[2] + 100 + (this.scroller_ref.current?.offsetHeight ?? 0)}
+          minHeight={
+            this.horizontal
+              ? MIN_STACKED_PLOT_PIXELS
+              : this.m[0] + this.m[2] + 100 + this.scrollbarHeight
+          }
           onResize={this.onResize}
         >
           <div
@@ -1330,45 +1729,89 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
             className={`${pstyle["parallel-plot-chart"]} pplot-root`}
             style={{ height: this.state.height }}
           >
-            <div ref={this.plot_ref} className={pstyle.plot}>
-              <canvas ref={this.foreground_ref}></canvas>
-              <canvas ref={this.highlighted_ref}></canvas>
-              <svg
-                ref={this.svg_ref}
-                role="img"
-                aria-label="Parallel coordinates axes"
-                onMouseMove={this.onPointerMove}
-                onMouseLeave={this.clearHover}
-              >
-                <g ref={this.svgg_ref}></g>
-              </svg>
-              {this.state.hover !== null && (
-                <div
-                  className={pstyle.tooltip}
-                  style={{ left: this.state.hover.x, top: this.state.hover.y }}
-                  data-testid="line-tooltip"
-                >
-                  {this.state.hover.text}
-                </div>
-              )}
-            </div>
             <div
               ref={this.scroller_ref}
               className={pstyle.scroller}
               onScroll={this.onScroll}
               data-testid="pplot-scroller"
             >
-              <div ref={this.spacer_ref} className={pstyle.spacer} />
+              <div ref={this.spacer_ref}>
+                <div ref={this.plot_ref} className={pstyle.plot}>
+                  <canvas ref={this.foreground_ref}></canvas>
+                  <canvas ref={this.highlighted_ref}></canvas>
+                  <svg
+                    ref={this.svg_ref}
+                    role="img"
+                    aria-label="Parallel coordinates axes"
+                    onPointerDown={this.onPlotPress}
+                    onPointerMove={this.notePointer}
+                    onMouseMove={this.onPointerMove}
+                    onMouseLeave={this.clearHover}
+                  >
+                    <g ref={this.svgg_ref}></g>
+                  </svg>
+                  {this.state.hover !== null && (
+                    <div
+                      className={
+                        this.state.hover.x > this.frame.width / 2
+                          ? `${pstyle.tooltip} ${pstyle.tooltipLeft}`
+                          : pstyle.tooltip
+                      }
+                      style={{ left: this.state.hover.x, top: this.state.hover.y }}
+                      data-testid="line-tooltip"
+                    >
+                      {this.state.hover.text}
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
         </ResizableH>
+        {touch && !this.state.brushed && (
+          <p className={pstyle.touchHint} data-testid="touch-hint">
+            {this.horizontal
+              ? "Drag sideways along an axis to select. Swipe up or down to scroll."
+              : "Drag up or down along an axis to select. Swipe sideways to scroll."}
+          </p>
+        )}
       </>
+    );
+  }
+
+  /** Vertical or horizontal axes; picking what the width calls for goes back to following it. */
+  private renderAxesControl(picked?: () => void): React.ReactElement {
+    return (
+      <fieldset className={controls.segmented} aria-label="Axes direction">
+        {(["vertical", "horizontal"] as const).map((direction) => (
+          <button
+            key={direction}
+            type="button"
+            title={AXES_TITLES[direction]}
+            aria-label={AXES_TITLES[direction]}
+            aria-pressed={this.direction === direction}
+            className={controls.iconSegment}
+            onClick={() => {
+              const { narrow, height, width, dimensions } = this.state;
+              this.setState({
+                axes: axesChoice(direction, narrow),
+                height:
+                  direction === this.direction
+                    ? height
+                    : this.heightFor(direction, dimensions.length, width),
+              });
+              picked?.();
+            }}
+          >
+            {AXES_ICONS[direction]}
+          </button>
+        ))}
+      </fieldset>
     );
   }
 
   /** Always available: an exact picture and a bounded density are explicit choices. */
   renderQualityControl(): React.ReactElement | null {
-    const { renderQuality } = this.state;
     const continuous = this.continuousMode();
     return (
       <Popover
@@ -1378,35 +1821,51 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
         align="start"
         testId="render-quality-button"
       >
-        {(close) => (
-          <fieldset className={style.colorMapGroup}>
-            <legend className={style.colorMapKind}>Density rendering</legend>
-            {RENDER_QUALITIES.map((quality) => (
-              <label
-                key={quality}
-                className={style.colorMapOption}
-                title={RENDER_QUALITY_LABELS[quality].title}
-              >
-                <input
-                  type="radio"
-                  name="hiplot-render-quality"
-                  checked={quality === renderQuality}
-                  onChange={() => {
-                    this.setState({ renderQuality: quality });
-                    close();
-                  }}
-                />
-                {RENDER_QUALITY_LABELS[quality].label}
-              </label>
-            ))}
-          </fieldset>
-        )}
+        {(close) => this.renderQualityChoices(close)}
       </Popover>
+    );
+  }
+
+  private renderQualityChoices(close: () => void): React.ReactElement {
+    const { renderQuality } = this.state;
+    return (
+      <fieldset className={style.colorMapGroup}>
+        <legend className={style.colorMapKind}>Density rendering</legend>
+        {RENDER_QUALITIES.map((quality) => (
+          <label
+            key={quality}
+            className={style.colorMapOption}
+            title={RENDER_QUALITY_LABELS[quality].title}
+          >
+            <input
+              type="radio"
+              name="hiplot-render-quality"
+              checked={quality === renderQuality}
+              onChange={() => {
+                this.setState({ renderQuality: quality });
+                close();
+              }}
+            />
+            {RENDER_QUALITY_LABELS[quality].label}
+          </label>
+        ))}
+      </fieldset>
     );
   }
 
   /** The row under the pointer is found every frame at most, from the cached pixels. */
   private hoverFrame: number | null = null;
+  /** Whether a finger points at the plot: the mouse moves a tap makes come after it. */
+  private touched = false;
+  private notePointer = (event: React.PointerEvent<SVGSVGElement>): void => {
+    this.touched = event.pointerType === "touch";
+  };
+  private onPlotPress = (event: React.PointerEvent<SVGSVGElement>): void => {
+    this.notePointer(event);
+    if (event.target instanceof Element && event.target.closest(".pplot-brush") === null) {
+      this.letGoOfBrush();
+    }
+  };
   onPointerMove = (event: React.MouseEvent<SVGSVGElement>): void => {
     // A highlight would hide the lines a brush is being drawn or resized over;
     // a placed brush's band still highlights the line under the pointer.
@@ -1480,7 +1939,7 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
     const xAfter = axes[right + 1]?.x ?? Number.NaN;
     const mask = this.selectionMask(geometry);
     let nearest = -1;
-    let nearestDistance = HOVER_DISTANCE_PIXELS;
+    let nearestDistance = this.touched ? TAP_DISTANCE_PIXELS : HOVER_DISTANCE_PIXELS;
     for (let row = 0; row < mask.length; ++row) {
       if (mask[row] === 0) {
         continue;
@@ -1508,7 +1967,8 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
     const row = geometry.rows[nearest];
     const value = row[this.props.colorby];
     const text = `${this.props.render_row_text(row)} · ${this.props.colorby} ${value === undefined ? "missing" : String(value)}`;
-    this.setState({ hover: { x: x + this.m[3] - this.scrollLeft, y: y + this.m[0], text } });
+    const { left: hoverX, top: hoverY } = this.onScreen({ x, y });
+    this.setState({ hover: { x: hoverX, y: hoverY, text } });
     if (row !== this.hoveredRow) {
       this.hoveredRow = row;
       this.props.setHighlighted([row]);
@@ -1567,12 +2027,18 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
       })
       .reverse()
       .sort((a, b) => orderIndex(a) - orderIndex(b));
+    const width = mounted(this.root_ref).offsetWidth;
+    const narrow = isNarrowPlot(width, false);
+    const direction = axesDirection(this.state.axes, narrow);
+    const height = readState(
+      this.props.persistentState,
+      "height",
+      isNumber,
+      this.heightFor(direction, dimensions.length, width),
+    );
+    mounted(this.resizable_ref).setHeight(height);
     this.setState(
-      {
-        width: this.state.width === 0 ? mounted(this.root_ref).offsetWidth : this.state.width,
-        dimensions: dimensions,
-        order: Array.from(dimensions),
-      },
+      { width, narrow, height, dimensions, order: Array.from(dimensions) },
       this.initParallelPlot.bind(this),
     );
 
@@ -1609,8 +2075,6 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
   initParallelPlot() {
     const me = this;
 
-    const div = d3.select(mounted(me.root_ref));
-
     // Foreground canvas for the lines: WebGL2 when available, Canvas 2D otherwise
     const foregroundCanvas = mounted(this.foreground_ref);
     // Not passive: a horizontal gesture over the plot scrolls the axes, not the page.
@@ -1621,6 +2085,7 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
       (pixels) => {
         mounted(me.scroller_ref).scrollLeft += pixels;
       },
+      // Stacked axes scroll up and down, as the browser's own autoscroll does.
       () => {
         const scroller = mounted(me.scroller_ref);
         return scroller.scrollWidth > scroller.clientWidth;
@@ -1655,7 +2120,7 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
     me.highlighted = highlighted;
 
     // Load the data and visualization
-    function redraw_axis(): void {
+    function redraw_axis(): boolean {
       // Extract the list of numerical dimensions and create a scale for each.
       me.xscale.domain(me.state.dimensions);
 
@@ -1698,7 +2163,7 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
                 if (!me.state.dragging) {
                   return;
                 }
-                if (me.state.dragging.pos < 12 || me.state.dragging.pos > me.contentW - 12) {
+                if (me.draggedOut(me.state.dragging.pos)) {
                   brushEl.style("fill", "red");
                 } else {
                   brushEl.style("fill", null);
@@ -1713,19 +2178,26 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
             }
             me.dimensions_dom?.attr("transform", (dim) => `translate(${me.position(dim)})`);
           })
-          .on("end", function (this: SVGElement, _event, d: string) {
+          .on("end", function (this: SVGElement, event, d: string) {
             me.interacting = false;
             if (!me.state.dragging) {
               me.lineCanvases().style("opacity", null);
               return;
             }
             if (!me.state.dragging.dragging) {
-              // no movement, invert axis
-              if (!IS_MOBILE) {
+              const touch: Touch | undefined = event.sourceEvent.changedTouches?.[0];
+              if (touch !== undefined) {
+                // A tap opens the axis's menu, as on its title; a touch the browser took does not.
+                if (event.sourceEvent.type === "touchend") {
+                  event.sourceEvent.preventDefault();
+                  me.showContextMenu(touch.pageX, touch.pageY, d);
+                }
+              } else {
+                // no movement, invert axis
                 me.toggleInvertAxis(d);
                 me.update_ticks();
               }
-            } else if (me.state.dragging.pos < 12 || me.state.dragging.pos > me.contentW - 12) {
+            } else if (me.draggedOut(me.state.dragging.pos)) {
               // remove axis if dragged all the way left
               me.remove_axis(d);
             } else {
@@ -1777,54 +2249,11 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
         .style("text-decoration", (dim) => (me.isInverted(dim) ? "underline" : null))
         .each(function (this: SVGTextElement, dim) {
           const pd = me.props.params_def[dim];
-          const hint = IS_MOBILE
-            ? "long-press for options"
-            : "click to invert, drag to move, right-click for options";
+          const hint = "click to invert, drag to move, right-click for options";
           d3.select(this)
             .append("title")
             .text(`${labelTextFromHtml(pd.label_html, pd.name)} (${hint})`);
-        })
-        .on("touchstart", function (this: SVGTextElement, event: TouchEvent, dim: string) {
-          if (!me.props.context_menu_ref?.current) {
-            return;
-          }
-          event.preventDefault();
-          event.stopPropagation();
-          const touch = event.touches[0];
-          const press: LongPress = { timer: null, fired: false };
-          press.timer = window.setTimeout(() => {
-            me.showContextMenu(touch.pageX, touch.pageY, dim);
-            press.fired = true;
-            press.timer = null;
-          }, 500);
-          me.longPresses.set(this, press);
-        })
-        .on(
-          "touchend touchcancel touchmove",
-          function (this: SVGTextElement, event: TouchEvent, dim: string) {
-            const press = me.longPresses.get(this);
-            if (press?.timer) {
-              window.clearTimeout(press.timer);
-              press.timer = null;
-            }
-            if (press?.fired) {
-              event.preventDefault();
-              event.stopPropagation();
-              return;
-            }
-            if (event.type !== "touchend") {
-              return;
-            }
-            if (me.state.dragging?.dragging) {
-              return;
-            }
-            const touch = event.changedTouches[0];
-            if (me.showContextMenu(touch.pageX, touch.pageY, dim)) {
-              event.preventDefault();
-              event.stopPropagation();
-            }
-          },
-        );
+        });
       // A transparent band along each title, wider than its letters: the
       // title is easy to grab, drag and right-click.
       dimensions_dom
@@ -1832,17 +2261,20 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
         .insert("rect", ".pplot-label")
         .classed(pstyle.titleHit, true)
         .classed("pplot-label-hit", true)
-        .attr("x", -TITLE_HIT_PADDING)
-        .attr("y", -TITLE_HIT_HEIGHT / 2 - 4)
-        .attr("height", TITLE_HIT_HEIGHT)
-        .attr(
-          "transform",
-          `translate(${TITLE_START_X}, ${TITLE_START_Y}) rotate(${-TITLE_ANGLE_DEGREES})`,
-        );
+        .attr("x", -TITLE_HIT_PADDING);
       me.updateAxisTitlesAnglesAndFontSize();
-      dimensions_dom
-        .selectAll<SVGElement, string>(".pplot-label, .pplot-label-hit")
-        .call(create_drag_beh());
+      const titles = dimensions_dom.selectAll<SVGElement, string>(".pplot-label, .pplot-label-hit");
+      // A finger scrolls from a title, and moves the axis by its grip.
+      titles.call(create_drag_beh().touchable(() => false));
+      titles.each(function (this: SVGElement, dim) {
+        // A tap on it opens the axis's menu.
+        listenTaps(this, (touch, event) => {
+          if (me.showContextMenu(touch.pageX, touch.pageY, dim)) {
+            // The click that would follow closes the menu.
+            event.preventDefault();
+          }
+        });
+      });
       // Right-clicking anywhere on an axis's column (title, grip, ticks,
       // brush band) opens its menu.
       dimensions_dom.on("contextmenu", (event: MouseEvent, dim: string) => {
@@ -1856,10 +2288,22 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
       const grips = dimensions_dom
         .append<SVGElement>("svg:g")
         .classed(pstyle.grip, true)
-        .attr("transform", `translate(0, ${GRIP_OFFSET_Y})`);
+        .classed("pplot-grip", true);
       grips
         .append("title")
-        .text("Drag to move this axis, or out of the plot to hide it; click to invert it");
+        .text(
+          me.horizontal
+            ? "Drag to move this axis; click to invert it"
+            : "Drag to move this axis, or out of the plot to hide it; click to invert it",
+        );
+      const reach = GRIP_TOUCH_REACH[me.direction];
+      grips
+        .append("rect")
+        .classed(pstyle.gripReach, true)
+        .attr("x", reach.left)
+        .attr("y", reach.top)
+        .attr("width", GRIP_TOUCH_SIZE)
+        .attr("height", GRIP_TOUCH_SIZE);
       grips.append("rect").attr("x", -11).attr("y", -8).attr("width", 22).attr("height", 16);
       for (const cx of [-2.5, 2.5]) {
         for (const cy of [-3.5, 0, 3.5]) {
@@ -1867,6 +2311,7 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
         }
       }
       grips.call(create_drag_beh());
+      me.placeGrips();
 
       // A brush band along each axis: drag on it to draw, move, resize or remove brushes.
       const brushBands = dimensions_dom
@@ -1876,10 +2321,14 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
       brushBands
         .append("rect")
         .classed("overlay", true)
+        .attr("x", me.horizontal ? STACKED_BAND_X : -BRUSH_WIDTH / 2)
         .attr("width", BRUSH_WIDTH)
         .append("title")
-        .text("Drag up or down to add a brush on this axis; click to remove all its brushes");
+        .text("Drag along the axis to add a brush; click to remove all its brushes");
       brushBands.call(me.brushDrag);
+      brushBands.each(function (this: SVGGElement, dimension) {
+        me.listenBrushTouches(this, dimension);
+      });
       brushBands
         .on("pointerenter", (event: PointerEvent, dimension: string) => {
           // A finger never rests before it brushes: its axis's column is warmed
@@ -1889,7 +2338,8 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
         })
         .on("pointerleave", () => me.cancelBrushPreparation());
       me.drawBrushes();
-      me.fitTickLabels();
+      me.drawFlowBadgesAgain();
+      return me.fitTickLabels();
     }
 
     function brush(publish: boolean): Promise<void> {
@@ -1922,30 +2372,11 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
       });
     }
 
-    // Lays the plot out again for its size and the widest tick label.
-    this.relayout = () => {
-      me.compute_dimensions();
-
-      div
-        .selectAll<SVGGElement, string>(".dimension")
-        .attr("transform", (d) => `translate(${me.xPosition(d)})`);
-
-      // update axis placement
-      div.selectAll<SVGGElement, string>(`.${pstyle.axis}`).each(function (this: SVGGElement, d) {
-        d3.select(this).call(me.get_axis(d));
-      });
-      me.updateAxisTitlesAnglesAndFontSize();
-      me.fitTickLabels();
-      me.drawBrushes();
-
-      me.redrawLines();
-      this.props.sendMessage("height_changed", () => null);
-    };
-    this.on_resize = _.debounce(this.relayout, 100);
-
     me.compute_dimensions();
     me.restoreBrushes();
-    redraw_axis();
+    if (redraw_axis()) {
+      me.redrawLines();
+    }
 
     me.pplot = {
       redraw_axis: redraw_axis,
@@ -2142,6 +2573,20 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
     return scale;
   }
 
+  /** Whether an axis dropped at `position` is out of the plot, which hides it. */
+  private draggedOut(position: number): boolean {
+    // Stacked axes are moved by a finger along the page: overshooting must not lose one.
+    return !this.horizontal && (position < 12 || position > this.contentW - 12);
+  }
+
+  /** The grip sits between an axis and its title, or before the title of a horizontal axis. */
+  private placeGrips(): void {
+    const place = this.horizontal
+      ? `translate(${STACKED_TITLE_X}, ${this.h - 4}) rotate(-90)`
+      : `translate(0, ${GRIP_OFFSET_Y})`;
+    this.dimensions_dom?.selectAll(".pplot-grip").attr("transform", place);
+  }
+
   /**
    * Axis titles run up and to the right at a fixed angle from the top of each
    * axis, truncated with an ellipsis to what fits above the plot and inside its
@@ -2152,6 +2597,11 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
     const leftMargin = this.m[3];
     const angle = (TITLE_ANGLE_DEGREES * Math.PI) / 180;
     const me = this;
+    const horizontal = this.horizontal;
+    const place = horizontal
+      ? `translate(${STACKED_TITLE_X}, ${this.h - STACKED_TITLE_START}) rotate(-90)`
+      : `translate(${TITLE_START_X}, ${TITLE_START_Y}) rotate(${-TITLE_ANGLE_DEGREES})`;
+    this.placeGrips();
     this.dimensions_dom?.selectAll<SVGTextElement, string>(".pplot-label").each(function (
       this: SVGTextElement,
       dim,
@@ -2160,27 +2610,36 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
       const fullText = labelTextFromHtml(pd.label_html, pd.name);
       const axisX = leftMargin + me.position(dim);
       const roomRight = (svgWidth - axisX - TITLE_START_X - 4) / Math.cos(angle);
-      const maxLength = Math.max(24, Math.min(TITLE_MAX_PIXELS, roomRight));
+      const maxLength = horizontal
+        ? Math.max(24, me.h - STACKED_TITLE_START)
+        : Math.max(24, Math.min(TITLE_MAX_PIXELS, roomRight));
       this.setAttribute("x", "0");
       this.setAttribute("y", "0");
       this.setAttribute("text-anchor", "start");
-      this.setAttribute(
-        "transform",
-        `translate(${TITLE_START_X}, ${TITLE_START_Y}) rotate(${-TITLE_ANGLE_DEGREES})`,
-      );
+      this.setAttribute("dominant-baseline", horizontal ? "central" : "auto");
+      this.setAttribute("transform", place);
       const length = fitText(this, fullText, maxLength);
       const hit = this.previousElementSibling;
       if (hit instanceof SVGRectElement && hit.classList.contains("pplot-label-hit")) {
+        const height = horizontal ? STACKED_TITLE_HIT_HEIGHT : TITLE_HIT_HEIGHT;
         hit.setAttribute("width", String(length + 2 * TITLE_HIT_PADDING));
+        hit.setAttribute("height", String(height));
+        hit.setAttribute("y", String(-height / 2 - (horizontal ? 0 : 4)));
+        hit.setAttribute("transform", place);
       }
     });
   }
 
   /**
    * Cuts tick labels longer than TICK_LABEL_MAX_PIXELS (their full text goes
-   * in a tooltip) and lays the axes out again when the widest label changed.
+   * in a tooltip) and lays the axes out again when the widest label changed,
+   * which it returns: the lines are then to be drawn again.
    */
-  private fitTickLabels(): void {
+  private fitTickLabels(): boolean {
+    if (this.horizontal) {
+      this.placeStackedLabels();
+      return false;
+    }
     let widest = 0;
     this.dimensions_dom
       ?.selectAll<SVGTextElement, AxisValue>(`.${pstyle.axis} .tick text`)
@@ -2196,13 +2655,72 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
       // At once, so the first picture already has its final layout. The next
       // pass measures the same labels, which ends the recursion.
       this.tickLabelWidth = widest;
-      this.relayout?.();
-      return;
+      this.layOut();
+      return true;
     }
     snapTextsToDevicePixels(
       mounted(this.root_ref).querySelectorAll<SVGTextElement>(`.${pstyle.axis} .tick text`),
       this.pixelRatio,
     );
+    return false;
+  }
+
+  /**
+   * Tick labels of horizontal axes: upright text centered under its tick, kept
+   * within the frame. Categories are cut to the room between two of them, and
+   * where labels would still run into each other only every second, third...
+   * one shows.
+   */
+  private placeStackedLabels(): void {
+    const ratio = this.pixelRatio;
+    const measure = this.textMeasure(TICK_FONT_WEIGHT, TICK_FONT_PIXELS);
+    const axes: { text: SVGTextElement; center: number; length: number }[][] = [];
+    this.dimensions_dom?.each((dimension, index, nodes) => {
+      const scale = this.yscale[dimension];
+      const pitch =
+        scale.kind === "categorical" && scale.domain().length > 1
+          ? this.h / (scale.domain().length - 1)
+          : Number.POSITIVE_INFINITY;
+      const longest = Math.min(
+        TICK_LABEL_MAX_PIXELS,
+        Math.max(STACKED_LABEL_MIN_PIXELS, pitch - STACKED_LABEL_GAP),
+      );
+      const labels: (typeof axes)[number] = [];
+      d3.select(nodes[index])
+        .selectAll<SVGTextElement, AxisValue>(`.${pstyle.axis} .tick text`)
+        .each(function (this: SVGTextElement, value) {
+          const fullText = this.textContent ?? "";
+          // Measured off the page: a label hidden for now measures as nothing there,
+          // and each read after a write lays the page out.
+          const { text, width } = fitWithMeasure(fullText, longest, measure);
+          if (text !== fullText) {
+            this.textContent = text;
+            d3.select(this).append("title").text(fullText);
+          }
+          labels.push({ text: this, center: scale(value), length: width });
+        });
+      axes.push(labels);
+    });
+    for (const labels of axes) {
+      for (const label of labels) {
+        // Its left end on screen, from the frame's left edge, on a device pixel.
+        const centered = this.frame.width - this.m[0] - label.center - label.length / 2;
+        const rightmost = Math.max(2, this.frame.width - label.length - 2);
+        const left = Math.round(Math.min(rightmost, Math.max(2, centered)) * ratio) / ratio;
+        // d3 sets the text's x (`-TICK_LABEL_OFFSET`) anew on every redraw; this undoes it.
+        const along = centered - left - TICK_LABEL_OFFSET;
+        label.text.setAttribute(
+          "transform",
+          `translate(${STACKED_TICK_BASELINE - TICK_FONT_DESCENT}, ${along}) rotate(-90)`,
+        );
+        label.center += centered - left;
+      }
+      labels.sort((a, b) => a.center - b.center);
+      const step = labelStep(labels, STACKED_LABEL_GAP);
+      labels.forEach((label, position) => {
+        label.text.classList.toggle(pstyle.tickCrowded, position % step !== 0);
+      });
+    }
   }
 
   /**
@@ -2211,8 +2729,11 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
    * allow, and the last one keeps room for its title. Wider than the
    * container, the plot scrolls sideways.
    */
-  axisLayout(): { first: number; spacing: number; contentWidth: number } {
+  axisLayout(): AxesLayout {
     const count = this.state.dimensions.length;
+    if (this.horizontal) {
+      return stackedLayout(count, this.state.height);
+    }
     const labelRoom = this.tickLabelWidth + TICK_LABEL_OFFSET;
     const first = Math.max(MIN_FIRST_AXIS_X, labelRoom + 4 - this.m[3]);
     const fixed = this.m[3] + first + LAST_TITLE_ROOM + this.m[1];
@@ -2261,8 +2782,9 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
     spans: ReadonlyArray<DrawnBrush>,
   ): void {
     // Placed on every draw: the axis line moves with the device pixel ratio.
-    const left = axisLineOffset(window.devicePixelRatio) - BRUSH_WIDTH / 2;
-    group.select(".overlay").attr("x", left).attr("height", this.h);
+    group.attr("transform", `translate(${axisLineOffset(window.devicePixelRatio)}, 0)`);
+    group.select(".overlay").attr("height", this.h);
+    const width = this.horizontal ? STACKED_BRUSH_WIDTH : BRUSH_WIDTH;
     const active = this.activeBrush(dimension);
     const bands = group
       .selectAll<SVGGElement, DrawnBrush>(".pplot-brush-band")
@@ -2271,12 +2793,19 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
         const band = enter
           .append("g")
           .classed("pplot-brush-band", true)
-          .on("pointerenter", (_event, span) => this.hoverBrush(dimension, span.id, true))
-          .on("pointerleave", (_event, span) => this.hoverBrush(dimension, span.id, false));
+          .attr("data-brush-id", (span) => span.id)
+          .on("pointerenter", (event: PointerEvent, span) => {
+            // A finger picks a brush with a tap instead.
+            if (event.pointerType !== "touch") this.hoverBrush(dimension, span.id, true);
+          })
+          .on("pointerleave", (event: PointerEvent, span) => {
+            if (event.pointerType !== "touch") this.hoverBrush(dimension, span.id, false);
+          });
         band
           .append("rect")
           .classed("selection", true)
-          .attr("width", BRUSH_WIDTH)
+          .attr("x", -width / 2)
+          .attr("width", width)
           .append("title")
           .text(
             "Drag to move this brush, drag an edge to resize it, click to remove it; " +
@@ -2287,24 +2816,51 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
             .append("rect")
             .classed("handle", true)
             .attr("data-edge", edge)
-            .attr("width", BRUSH_WIDTH)
-            .attr("height", BRUSH_HANDLE_PIXELS);
+            .attr("x", -width / 2)
+            .attr("width", width);
+          band
+            .append("rect")
+            .classed(pstyle.edgeGrip, true)
+            .attr("data-grip", edge)
+            .attr("x", -EDGE_GRIP_LENGTH / 2)
+            .attr("width", EDGE_GRIP_LENGTH)
+            .attr("height", EDGE_GRIP_THICKNESS)
+            .attr("rx", EDGE_GRIP_THICKNESS / 2);
         }
+        const remove = band.append("g").classed(pstyle.brushRemove, true);
+        remove.append("circle").attr("r", REMOVE_RADIUS);
+        remove.append("path").attr("d", "M-3.5 -3.5 3.5 3.5M3.5 -3.5 -3.5 3.5");
         return band;
       })
-      .attr("data-brush-id", (span) => span.id)
       .classed(pstyle.brushActive, (span) => span.id === active);
-    bands.selectAll("rect").attr("x", left);
+    const reach = edgeBands(spans, MOUSE_EDGE_REACH);
     bands
       .select(".selection")
       .attr("y", (span) => span.top)
       .attr("height", (span) => span.bottom - span.top);
+    for (const edge of ["top", "bottom"] as const) {
+      bands
+        .select(`.handle[data-edge='${edge}']`)
+        .attr("y", (_span, index) => reach[index][edge].top)
+        .attr("height", (_span, index) => reach[index][edge].bottom - reach[index][edge].top);
+      bands
+        .select(`[data-grip='${edge}']`)
+        .attr("y", (span) => span[edge] - EDGE_GRIP_THICKNESS / 2);
+    }
+    const picked = this.brushGesture === null && this.hoveredBrush === null;
     bands
-      .select(".handle[data-edge='top']")
-      .attr("y", (span) => span.top - BRUSH_HANDLE_PIXELS / 2);
-    bands
-      .select(".handle[data-edge='bottom']")
-      .attr("y", (span) => span.bottom - BRUSH_HANDLE_PIXELS / 2);
+      .select(`.${pstyle.brushRemove}`)
+      .style("display", (span) => (picked && span.id === active ? null : "none"))
+      .attr("transform", (span) => `translate(0, ${(span.top + span.bottom) / 2})`);
+  }
+
+  /**
+   * How many ticks the values in brush tags are precise to. A vertical axis
+   * has enough of its own; a finger along a short horizontal one moves a
+   * value by far less than one of its few ticks.
+   */
+  private tagTickCount(): number {
+    return this.horizontal ? Math.round(this.h / STACKED_TAG_STEP_PIXELS) : tickCountFor(this.h);
   }
 
   /**
@@ -2319,6 +2875,10 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
   ): void {
     const scale = this.yscale[dimension];
     const active = this.activeBrush(dimension);
+    // Dimmed, so that it is clear which tags belong to the brush being handled
+    // where brushes overlap; one that was only picked leaves the others readable.
+    const dims = this.brushGesture !== null || this.hoveredBrush !== null;
+    const measure = this.tagTextMeasure();
     const labels: BrushTag[] = [];
     if (spans.length > 0 && scale !== undefined) {
       // A categorical brush is tagged with its highest and lowest category, a continuous one
@@ -2331,17 +2891,22 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
         const format =
           scale.paramType === ParamType.TIMESTAMP
             ? formatTimestamp
-            : valueFormatter(scale, tickCountFor(this.h), this.axisStyleOf(dimension));
+            : valueFormatter(scale, this.tagTickCount(), this.axisStyleOf(dimension));
         return { top: format(scale.invert(span.top)), bottom: format(scale.invert(span.bottom)) };
       });
-      const tagged = spans.map((span, index) => ({
-        ...span,
-        single: texts[index].bottom === null,
-      }));
+      const tagSize = (text: string): number =>
+        this.horizontal ? tagWidth(text, measure) : BRUSH_TAG_HEIGHT;
+      const tagged = spans.map((span, index) => {
+        const { top, bottom } = texts[index];
+        return {
+          ...span,
+          topTag: tagSize(top),
+          bottomTag: bottom === null ? null : tagSize(bottom),
+        };
+      });
       const placed = placeBrushTags(tagged, {
-        height: BRUSH_TAG_HEIGHT,
         gap: BRUSH_TAG_GAP,
-        min: 0,
+        min: this.horizontal ? -this.m[0] : 0,
         max: this.h + this.m[2],
       });
       for (const tag of placed) {
@@ -2375,12 +2940,16 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
       })
       .attr("data-edge", (label) => label.edge)
       .attr("data-inside", (label) => String(label.inside))
-      .attr(
-        "transform",
-        (label) => `translate(${axisLineOffset(window.devicePixelRatio)}, ${label.y})`,
-      )
+      .attr("transform", (label) => {
+        const x =
+          axisLineOffset(window.devicePixelRatio) +
+          (this.brushGesture?.touch === true && label.brush === active
+            ? this.besideFinger(dimension, tagWidth(label.text, measure))
+            : 0);
+        return `translate(${x}, ${label.y})${this.horizontal ? " rotate(-90)" : ""}`;
+      })
       .classed(pstyle.tagActive, (label) => label.brush === active)
-      .classed(pstyle.tagDimmed, (label) => active !== null && label.brush !== active);
+      .classed(pstyle.tagDimmed, (label) => dims && active !== null && label.brush !== active);
     // The active brush's tags go on top of the axis's other elements, unless they
     // already are its last children: moving a node costs a layout on every move.
     const raised = tags.filter((label) => label.brush === active).nodes();
@@ -2391,7 +2960,6 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
         for (const node of raised) parent.appendChild(node);
       }
     }
-    const measure = this.tagTextMeasure();
     tags.each(function (this: SVGGElement, label) {
       // A drag changes a tag's text on few frames: it is measured and set only then.
       if (brushTagTexts.get(this) === label.text) return;
@@ -2400,15 +2968,26 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
       if (text === null) {
         throw new Error("Brush tag lost its text");
       }
-      const fitted = fitWithMeasure(label.text, BRUSH_TAG_MAX_PIXELS, measure);
-      text.textContent = fitted.text;
-      const width = fitted.width + 2 * BRUSH_TAG_PADDING;
+      text.textContent = fitWithMeasure(label.text, BRUSH_TAG_MAX_PIXELS, measure).text;
+      const width = tagWidth(label.text, measure);
       d3.select(this)
         .select("rect")
         .attr("x", -width / 2)
         .attr("y", -BRUSH_TAG_HEIGHT / 2)
         .attr("width", width);
     });
+  }
+
+  /**
+   * How far across the axis the tags of a brush under a finger move out of its
+   * way: above a horizontal axis, left of a vertical one or right of it where
+   * the frame ends.
+   */
+  private besideFinger(dimension: string, tagWidth: number): number {
+    const half = (this.horizontal ? BRUSH_TAG_HEIGHT : tagWidth) / 2;
+    const offset = FINGER_CLEARANCE + half;
+    const start = this.xPosition(dimension) + this.m[3] - this.scrollLeft - offset - half;
+    return start >= 0 ? -offset : offset;
   }
 
   /** The brushes and selection the flow badges were last drawn for. */
@@ -2453,6 +3032,14 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
     this.flowBadgesDrawn = flows.size > 0;
     const rows = this.brushSelection().rows;
     const measure = this.textMeasure(FLOW_FONT_WEIGHT, FLOW_FONT_PIXELS);
+    const horizontal = this.horizontal;
+    /** Where `y` of a horizontal axis is on screen, from the frame's left edge. */
+    const across = (y: number): number => this.frame.width - this.m[0] - y;
+    /** The span of `badge` along its axis, with the room it needs. */
+    const extent = ({ y, left, width }: FlowBadge): [number, number] =>
+      horizontal
+        ? [across(y) + left, across(y) + left + width + 2]
+        : [y - FLOW_BADGE_MIN_GAP / 2, y + FLOW_BADGE_MIN_GAP / 2];
     this.dimensions_dom?.each((dimension, index, nodes) => {
       const from = flows.get(dimension);
       const scale = this.yscale[dimension];
@@ -2464,14 +3051,26 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
           mask,
           categories.length,
         );
-        let previousY = Number.NEGATIVE_INFINITY;
         categories.forEach((category, categoryIndex) => {
-          const y = scale(category);
-          if (counts[categoryIndex] === 0 || Math.abs(y - previousY) < FLOW_BADGE_MIN_GAP) {
+          if (counts[categoryIndex] === 0) {
             return;
           }
-          previousY = y;
-          badges.push({ category, y, count: counts[categoryIndex], from });
+          const y = scale(category);
+          const text = COUNT_FORMAT.format(counts[categoryIndex]);
+          const width = badgeWidth(text, measure);
+          // Centered on its category, but kept on screen.
+          const left = horizontal
+            ? Math.max(2, Math.min(this.frame.width - width - 2, across(y) - width / 2)) - across(y)
+            : 0;
+          const badge: FlowBadge = { category, y, text, width, left, from };
+          const previous = badges[badges.length - 1];
+          if (previous !== undefined) {
+            const [a, b] = [extent(previous), extent(badge)];
+            if (a[0] < b[1] && b[0] < a[1]) {
+              return;
+            }
+          }
+          badges.push(badge);
         });
       }
       d3.select(nodes[index])
@@ -2493,24 +3092,40 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
         })
         .attr("data-category", (badge) => badge.category)
         .attr("data-from", (badge) => badge.from)
-        .attr("transform", (badge) => `translate(${FLOW_BADGE_OFFSET}, ${badge.y})`)
+        .attr("transform", (badge) =>
+          horizontal
+            ? `translate(${STACKED_BADGE_X}, ${badge.y}) rotate(-90)`
+            : `translate(${FLOW_BADGE_OFFSET}, ${badge.y})`,
+        )
         .each(function (this: SVGGElement, badge) {
-          const text = COUNT_FORMAT.format(badge.count);
-          const textWidth = measure(text);
-          const arrowLeft = FLOW_BADGE_PADDING;
+          const { text, width, left } = badge;
+          const arrowLeft = left + FLOW_BADGE_PADDING;
           const textLeft = arrowLeft + FLOW_ARROW_WIDTH + FLOW_ARROW_GAP;
           const group = d3.select(this);
-          group.select("rect").attr("width", textLeft + textWidth + FLOW_BADGE_PADDING);
+          group.select("rect").attr("x", left).attr("width", width);
           // An arrow pointing away from the brushed neighbor: the way the selection flows.
-          const [tail, tip] =
-            badge.from === "left"
-              ? [arrowLeft, arrowLeft + FLOW_ARROW_WIDTH]
-              : [arrowLeft + FLOW_ARROW_WIDTH, arrowLeft];
-          const head = tip + (badge.from === "left" ? -3.5 : 3.5);
-          group.select("path").attr("d", `M${tail} 0H${tip}M${head} -3.5L${tip} 0L${head} 3.5`);
+          const forward = badge.from === "left";
+          const half = FLOW_ARROW_WIDTH / 2;
+          const [tail, tip] = forward ? [-half, half] : [half, -half];
+          const head = tip + (forward ? -3.5 : 3.5);
+          group
+            .select("path")
+            .attr("d", `M${tail} 0H${tip}M${head} -3.5L${tip} 0L${head} 3.5`)
+            // Stacked axes follow each other down the page.
+            .attr(
+              "transform",
+              `translate(${arrowLeft + half}, 0)${horizontal ? " rotate(90)" : ""}`,
+            );
           group.select("text").attr("x", textLeft).text(text);
         });
     });
+  }
+
+  /** Draws the badges again where the axes moved or were drawn anew. */
+  private drawFlowBadgesAgain(): void {
+    if (this.lastFlow !== null) {
+      this.updateFlowBadges(this.lastFlow.brushed, this.lastFlow.mask);
+    }
   }
 
   private textMeasures = new Map<string, (text: string) => number>();
@@ -2538,9 +3153,11 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
 
   /** Shifts the axes by the scroll offset; lines follow on the next draw. */
   placeAxes(): void {
+    const origin = `translate(${this.m[3] - this.scrollLeft}, ${this.m[0]})`;
+    // Horizontal axes are the upright picture turned a quarter clockwise, as its canvases are.
     mounted(this.svgg_ref).setAttribute(
       "transform",
-      `translate(${this.m[3] - this.scrollLeft}, ${this.m[0]})`,
+      this.horizontal ? `translate(${this.frame.width}, 0) rotate(90) ${origin}` : origin,
     );
   }
   private scrollFrame: number | null = null;
@@ -2549,6 +3166,9 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
   private scrollSettle: ReturnType<typeof setTimeout> | null = null;
   /** Horizontal wheel and trackpad gestures, or shift+wheel, scroll the axes. */
   onWheel = (event: WheelEvent): void => {
+    if (this.horizontal) {
+      return;
+    }
     const scroller = mounted(this.scroller_ref);
     const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY);
     const delta = horizontal ? event.deltaX : event.shiftKey ? event.deltaY : 0;
@@ -2558,8 +3178,13 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
     event.preventDefault();
     scroller.scrollLeft += delta;
   };
+  /** How far the axes are scrolled, across them: down the page for horizontal axes. */
+  private scrollOffset(): number {
+    const scroller = mounted(this.scroller_ref);
+    return this.horizontal ? scroller.scrollTop : scroller.scrollLeft;
+  }
   onScroll = (): void => {
-    const left = mounted(this.scroller_ref).scrollLeft;
+    const left = this.scrollOffset();
     if (left === this.scrollLeft) {
       return;
     }
@@ -2586,23 +3211,39 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
   };
 
   compute_dimensions() {
+    const { horizontal } = this;
     const layout = this.axisLayout();
     const scroller = mounted(this.scroller_ref);
     const plot = mounted(this.plot_ref);
-    mounted(this.spacer_ref).style.width = `${layout.contentWidth}px`;
-    // The scrollbar, when the axes need one, takes its height from the plot.
-    const overflows = layout.contentWidth > this.state.width;
-    scroller.style.display = overflows ? "block" : "none";
-    const scrollbar = overflows ? scroller.offsetHeight : 0;
-    const height = this.state.height - scrollbar;
-    plot.style.width = `${this.state.width}px`;
+    const spacer = mounted(this.spacer_ref);
+    mounted(this.root_ref).dataset.axes = this.direction;
+    const overflows = layout.contentWidth > (horizontal ? this.state.height : this.state.width);
+    scroller.dataset.overflows = String(overflows);
+    scroller.style.height = `${this.state.height}px`;
+    spacer.style.width = horizontal ? "auto" : `${layout.contentWidth}px`;
+    spacer.style.height = horizontal ? `${layout.contentWidth}px` : "auto";
+    // The scrollbar, when the axes need one and it is not drawn over them, takes
+    // its room from the plot.
+    this.scrollbarHeight = scroller.offsetHeight - scroller.clientHeight;
+    this.frame = {
+      width: horizontal
+        ? this.state.width - (scroller.offsetWidth - scroller.clientWidth)
+        : this.state.width,
+      height: this.state.height - this.scrollbarHeight,
+    };
+    const { width, height } = this.frame;
+    plot.style.width = `${width}px`;
     plot.style.height = `${height}px`;
-    this.scrollLeft = overflows ? scroller.scrollLeft : 0;
-    d3.select(mounted(this.svg_ref)).attr("width", this.state.width).attr("height", height);
+    plot.style.setProperty("--pplot-frame-width", `${width}px`);
+    this.scrollLeft = overflows ? this.scrollOffset() : 0;
+    d3.select(mounted(this.svg_ref)).attr("width", width).attr("height", height);
     this.placeAxes();
-    this.w = Math.max(0, this.state.width - this.m[1] - this.m[3]);
+    const [across, along] = horizontal ? [height, width] : [width, height];
+    this.w = Math.max(0, across - this.m[1] - this.m[3]);
     this.contentW = layout.contentWidth - this.m[1] - this.m[3];
-    this.h = Math.max(0, height - this.m[0] - this.m[2]);
+    const previousLength = this.h;
+    this.h = Math.max(0, along - this.m[0] - this.m[2]);
+    this.keepBrushedValues(previousLength);
     // Scale chart and canvas height
     const div = d3.select(mounted(this.root_ref));
     div.style("height", `${this.state.height}px`);
@@ -2636,6 +3277,25 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
     this.highlightContext().lineWidth = HIGHLIGHT_WIDTH;
   }
 
+  /** Brushes keep their values on axes whose outlier band does not stretch with them. */
+  private keepBrushedValues(previousLength: number): void {
+    if (previousLength === this.h) {
+      return;
+    }
+    this.brushes.forEach((brushes, dimension) => {
+      const scale = this.yscale[dimension];
+      if (scale.kind === "continuous" && scale.hasOutlierBand) {
+        this.brushes.set(
+          dimension,
+          brushes.map(({ id, ...interval }) => ({
+            id,
+            ...resizedInterval(interval, previousLength, this.h),
+          })),
+        );
+      }
+    });
+  }
+
   // transition ticks for reordering, rescaling and inverting
   update_ticks(): void {
     // update axes
@@ -2643,16 +3303,29 @@ export class ParallelPlot extends React.Component<ParallelPlotData, ParallelPlot
       .selectAll<SVGGElement, string>(`.${pstyle.axis}`)
       .each((dimension, i, nodes) => {
         const node = d3.select(nodes[i]);
-        // transition axis numbers
-        node.transition().duration(AXIS_TRANSITION_MS).call(this.get_axis(dimension));
+        if (this.horizontal) {
+          // Its labels are turned upright and spaced as soon as they change.
+          node.call(this.get_axis(dimension));
+        } else {
+          // transition axis numbers
+          node.transition().duration(AXIS_TRANSITION_MS).call(this.get_axis(dimension));
+        }
         node.selectAll(".tick text").style("font-weight", null).style("font-size", null);
       });
     this.drawBrushes();
-    this.fitTickLabelsAfterTransition();
+    if (this.horizontal) {
+      this.fitTickLabels();
+    } else {
+      this.fitTickLabelsAfterTransition();
+    }
     this.redrawLines();
   }
   /** Tick texts change when the axis transition starts; they are measured once it ended. */
-  fitTickLabelsAfterTransition = _.debounce(() => this.fitTickLabels(), AXIS_TRANSITION_MS + 40);
+  fitTickLabelsAfterTransition = _.debounce(() => {
+    if (this.fitTickLabels()) {
+      this.redrawLines();
+    }
+  }, AXIS_TRANSITION_MS + 40);
 
   /** Geometry of the filtered rows, rebuilt only when they change. */
   geometry(): LineGeometry {

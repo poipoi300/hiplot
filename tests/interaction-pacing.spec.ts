@@ -1,5 +1,6 @@
 import { loadParallelBenchmark } from "../bench/parallel";
 import type { BrushSelection, SelectionResult } from "../src/parallel/brush_selection";
+import { MOUSE_EDGE_REACH } from "../src/parallel/brushes";
 import type { ContinuousRenderer } from "../src/parallel/continuous_renderer";
 import type { RenderWorker } from "../src/parallel/render_worker";
 import type { WebGLLineRenderer } from "../src/parallel/webgl";
@@ -106,7 +107,7 @@ for (const [quality, renderer] of [
       };
       const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       pp.startBrushGesture({ sourceEvent: { target }, y: pp.h * 0.2 }, dimension);
-      const overlays: { bottom: number; handle: number }[] = [];
+      const overlays: { bottom: number; handle: [number, number] }[] = [];
       for (const fraction of [0.45, 0.6, 0.75]) {
         pp.continueBrushGesture(pp.h * fraction);
         await frame();
@@ -116,8 +117,12 @@ for (const [quality, renderer] of [
         overlays.push({
           bottom:
             (Number(selection.getAttribute("y")) + Number(selection.getAttribute("height"))) / pp.h,
-          handle:
-            (Number(handle.getAttribute("y")) + Number(handle.getAttribute("height")) / 2) / pp.h,
+          handle: [
+            Number(handle.getAttribute("y")) - pp.h * fraction,
+            Number(handle.getAttribute("y")) +
+              Number(handle.getAttribute("height")) -
+              pp.h * fraction,
+          ],
         });
       }
       const inFlight = { selections, renders: rendered.length };
@@ -137,7 +142,10 @@ for (const [quality, renderer] of [
     expect(result.overlays).toHaveLength(3);
     for (const [index, fraction] of [0.45, 0.6, 0.75].entries()) {
       expect(result.overlays[index].bottom).toBeCloseTo(fraction, 6);
-      expect(result.overlays[index].handle).toBeCloseTo(fraction, 6);
+      // The handle follows the edge, reaching farther outside the brush than inside.
+      const [inside, outside] = result.overlays[index].handle;
+      expect(inside).toBeCloseTo(-MOUSE_EDGE_REACH.inside, 6);
+      expect(outside).toBeCloseTo(MOUSE_EDGE_REACH.outside, 6);
     }
     expect(result.inFlight).toEqual({ selections: 0, renders: 0 });
     expect(result.caughtUp.selections).toBe(1);

@@ -46,6 +46,7 @@ import {
   NUMERIC_COLOR_MAPS,
 } from "./lib/colors";
 import { experimentRows } from "./lib/compress";
+import { labelTextFromHtml } from "./lib/escape";
 import { mounted } from "./lib/refs";
 import {
   type PersistentState,
@@ -799,6 +800,10 @@ export class HiPlot extends React.Component<HiPlotProps, HiPlotState> {
     };
 
     const contextmenu = $(cm);
+    const { label_html, name } = this.state.params_def[column];
+    contextmenu.append(
+      $('<div class="dropdown-header menu-column">').text(labelTextFromHtml(label_html, name)),
+    );
     contextmenu.append($('<h6 class="dropdown-header">Data scaling</h6>'));
     this.state.params_def[column].type_options.forEach((possible_type) => {
       const option = $('<a class="dropdown-item" href="#">').text(VAR_TYPE_TO_NAME[possible_type]);

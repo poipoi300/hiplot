@@ -143,9 +143,9 @@ test.describe("middle-click autoscroll", () => {
   async function plotCenter(page: Page): Promise<{ x: number; y: number }> {
     const box = await page.getByTestId("pplot-scroller").boundingBox();
     if (box === null) {
-      throw new Error("The axes fit the plot: no scrollbar");
+      throw new Error("No plot");
     }
-    return { x: box.x + box.width / 2, y: box.y - 150 };
+    return { x: box.x + box.width / 2, y: box.y + box.height - 150 };
   }
 
   const scrollLeft = (page: Page) => probe(page, (pp) => pp.scroller_ref.current?.scrollLeft ?? 0);

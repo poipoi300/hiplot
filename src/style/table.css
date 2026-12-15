@@ -103,6 +103,7 @@
 /* Rows per page, with a drawn chevron. */
 :is(.hip_thm--light, .hip_thm--dark) .hiplot-table-panel .dt-length {
   position: relative;
+  width: fit-content;
   color: var(--hip-muted);
   font-size: 12px;
   white-space: nowrap;
@@ -452,4 +453,24 @@
   text-align: right;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+/* Sized for a fingertip; under 16 px, iOS zooms the page in on a focused field. */
+@media (pointer: coarse), (max-width: 639.98px) {
+  :is(.hip_thm--light, .hip_thm--dark) .hiplot-table-panel .dt-search input,
+  :is(.hip_thm--light, .hip_thm--dark) .hiplot-table-panel .dt-length select {
+    height: 40px;
+    font-size: 16px;
+  }
+  :is(.hip_thm--light, .hip_thm--dark) .hiplot-table-panel .dt-paging .page-link {
+    min-width: 40px;
+    height: 40px;
+  }
+  :is(.hip_thm--light, .hip_thm--dark)
+    .hiplot-table-panel
+    table.hiplot-table.dataTable
+    .hiplot-column-filter {
+    height: 36px;
+    font-size: 16px;
+  }
 }

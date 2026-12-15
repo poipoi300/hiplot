@@ -11,6 +11,7 @@ import _ from "underscore";
 import { apply_filter, lassoFilter } from "../filters";
 import { ColumnSelect } from "../lib/columnpicker";
 import { fitColor } from "../lib/fitcolor";
+import { COARSE_POINTER, matchesMedia } from "../lib/media";
 import { mounted } from "../lib/refs";
 import { ResizableH } from "../lib/resizable";
 import { isString, readState } from "../lib/savedstate";
@@ -125,9 +126,12 @@ export class DistributionView extends React.Component<
                 this.props.dark ? "dark" : "light",
               )}
             />
-            <div className={`${pstyle.hint} ${pstyle.hintTop}`} data-testid="scatter-hint">
-              {CONTROLS_HINT}
-            </div>
+            {/* A finger has no Ctrl key. */}
+            {!matchesMedia(COARSE_POINTER) && (
+              <div className={`${pstyle.hint} ${pstyle.hintTop}`} data-testid="scatter-hint">
+                {CONTROLS_HINT}
+              </div>
+            )}
           </LassoSurface>
         )}
       </ResizableH>
