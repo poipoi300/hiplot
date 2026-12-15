@@ -4,7 +4,7 @@ import { scrollAxesToEnd } from "./plot";
 test.describe("Label Margin Tests", () => {
   test("labels should not be cut off with increased top margin", async ({ page }) => {
     // Go to main page
-    await page.goto("http://localhost:8765/");
+    await page.goto("/");
 
     // Enter 'demo' in the experiment textarea and submit
     const input = page.locator('textarea[placeholder="Experiments to load"]');
