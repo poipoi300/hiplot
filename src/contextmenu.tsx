@@ -31,7 +31,8 @@ interface ContextMenuState {
   left: number;
 }
 
-export class ContextMenu extends React.Component<ContextMenuProps, ContextMenuState> {
+/** Pure: renders of the page around it would otherwise place it again, moving it under a scrolled page. */
+export class ContextMenu extends React.PureComponent<ContextMenuProps, ContextMenuState> {
   context_menu_div = React.createRef<HTMLDivElement>();
   trigger_callbacks: ContextMenuTrigger[] = [];
   trigger_callbacks_last: ContextMenuTrigger[] = [];
@@ -98,12 +99,11 @@ export class ContextMenu extends React.Component<ContextMenuProps, ContextMenuSt
   ) {
     const cm = mounted(this.context_menu_div);
     cm.style.display = this.state.visible ? "block" : "none";
-    cm.style.top = `${this.state.top}px`;
-    cm.style.left = `${this.state.left}px`;
     cm.classList.toggle("show", this.state.visible);
-    const needsUpdate =
-      (this.state.visible && !prevState.visible) || this.state.column !== prevState.column;
-    if (needsUpdate) {
+    if (!this.state.visible) {
+      return;
+    }
+    if (!prevState.visible || this.state.column !== prevState.column) {
       cm.innerHTML = "";
       this.trigger_callbacks.forEach((trigger) => {
         trigger.cb(this.state.column, cm);
@@ -111,16 +111,19 @@ export class ContextMenu extends React.Component<ContextMenuProps, ContextMenuSt
       this.trigger_callbacks_last.forEach((trigger) => {
         trigger.cb(this.state.column, cm);
       });
-      // Once it has its entries, it is moved into the viewport where it would leave it.
-      requestAnimationFrame(() => {
-        const rect = cm.getBoundingClientRect();
-        /** How far an edge at `start` moves for `size` to fit in `room` pixels of the viewport. */
-        const shift = (start: number, size: number, room: number): number =>
-          Math.max(MENU_MARGIN_PIXELS, Math.min(start, room - size - MENU_MARGIN_PIXELS)) - start;
-        cm.style.left = `${this.state.left + shift(rect.left, rect.width, window.innerWidth)}px`;
-        cm.style.top = `${this.state.top + shift(rect.top, rect.height, window.innerHeight)}px`;
-      });
     }
+    // Every opening is placed whole, before the browser paints it: the same
+    // menu opened again (a long press after a tap) is placed again too.
+    cm.style.top = `${this.state.top}px`;
+    cm.style.left = `${this.state.left}px`;
+    const rect = cm.getBoundingClientRect();
+    /** How far an edge at `start` moves for `size` to fit in `room` pixels of the viewport. */
+    const shift = (start: number, size: number, room: number): number =>
+      Math.max(MENU_MARGIN_PIXELS, Math.min(start, room - size - MENU_MARGIN_PIXELS)) - start;
+    // Not the window's inner size: a phone widens that to take in a menu past its edge.
+    const viewport = document.documentElement;
+    cm.style.left = `${this.state.left + shift(rect.left, rect.width, viewport.clientWidth)}px`;
+    cm.style.top = `${this.state.top + shift(rect.top, rect.height, viewport.clientHeight)}px`;
   }
   render() {
     return (

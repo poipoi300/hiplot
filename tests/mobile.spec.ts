@@ -53,6 +53,43 @@ const brushedValues = (page: Page, column: string): Promise<[number, number]> =>
     return [scale.invert(span.top), scale.invert(span.bottom)];
   }, column);
 
+/**
+ * Where the column menu is when it first shows, before any later frame can
+ * move it, after a right-click or long press at `x` on the title of an axis.
+ */
+const menuOnOpening = (
+  page: Page,
+  column: string,
+  x: number,
+): Promise<{ left: number; right: number }> =>
+  page.evaluate(
+    ([dimension, clientX]) =>
+      new Promise((resolve, reject) => {
+        const title = document.querySelector(`.pplot-label[data-dimension="${dimension}"]`);
+        const menu = document.querySelector(".context-menu");
+        if (title === null || menu === null) {
+          reject(new Error("No title or menu"));
+          return;
+        }
+        const watcher = new MutationObserver(() => {
+          watcher.disconnect();
+          const { left, right } = menu.getBoundingClientRect();
+          resolve({ left, right });
+        });
+        watcher.observe(menu, { attributes: true });
+        const { top, height } = title.getBoundingClientRect();
+        title.dispatchEvent(
+          new MouseEvent("contextmenu", {
+            bubbles: true,
+            cancelable: true,
+            clientX,
+            clientY: top + height / 2,
+          }),
+        );
+      }),
+    [column, x] as const,
+  );
+
 /** A point on the title of an axis, clear of its grip. */
 async function titleOf(page: Page, column: string): Promise<{ x: number; y: number }> {
   const box = await page.locator(`.pplot-label[data-dimension="${column}"]`).boundingBox();
@@ -193,6 +230,38 @@ test.describe("on a phone held upright", () => {
     await expect(page.locator(".context-menu.show")).toBeVisible();
     await page.locator(".context-menu.show").getByText("Hide axis").tap();
     await expect.poll(() => shownColumns(page)).not.toContain(column);
+  });
+
+  test("an axis menu opens whole on the screen, and stays there when opened again", async ({
+    page,
+  }) => {
+    await loadDemo(page);
+    const [, column] = await shownColumns(page);
+    const { width } = PHONE.viewport;
+    // The menu opens beside the finger, which near either edge would put it partly off the screen.
+    for (const x of [20, width - 20]) {
+      const first = await menuOnOpening(page, column, x);
+      // A long press after the tap that opened it opens it a second time, a little further on.
+      const again = await menuOnOpening(page, column, x + 2);
+      for (const box of [first, again]) {
+        expect(box.left).toBeGreaterThanOrEqual(0);
+        expect(box.right).toBeLessThanOrEqual(width);
+      }
+      // Nor does it move once shown.
+      const shown = await page.locator(".context-menu.show").evaluate(
+        (menu) =>
+          new Promise((resolve) =>
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() => {
+                const { left, right } = menu.getBoundingClientRect();
+                resolve({ left, right });
+              }),
+            ),
+          ),
+      );
+      expect(shown).toEqual(again);
+      await page.keyboard.press("Escape");
+    }
   });
 
   test("dragging a grip down the page moves its axis", async ({ page }) => {
