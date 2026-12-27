@@ -24,16 +24,10 @@ Basic example
 -----------------------------------
 
 
-.. literalinclude:: ../examples/javascript/src/index.js
+.. literalinclude:: snippets/react_component.txt
     :language: text
     :start-after: BEGIN_DOC_BASIC_EXAMPLE
     :end-before: END_DOC_BASIC_EXAMPLE
-
-
-
-.. raw:: html
-
-    <iframe src="./_static/examples_javascript/Basic/index.html?hip.theme=light" height="700px" width="100%"></iframe>
 
 
 Customizing HiPlot react component
@@ -61,12 +55,7 @@ React properties
 An advanced example
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-.. literalinclude:: ../examples/javascript/src/index.js
+.. literalinclude:: snippets/react_component.txt
     :language: text
     :start-after: BEGIN_DOC_CUSTOM_EXAMPLE
     :end-before: END_DOC_CUSTOM_EXAMPLE
-
-
-.. raw:: html
-
-    <iframe src="./_static/examples_javascript/Custom/index.html?hip.PARALLEL_PLOT.height=250&amp;hip.theme=light" height="400px" width="100%"></iframe>
