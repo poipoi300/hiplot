@@ -965,7 +965,7 @@ export class PlotXY extends React.Component<PlotXYProps, PlotXYState> {
       d3.select(mounted(me.canvas_lines_ref)).style("opacity", "0.5");
       childrenLookup = {};
       if (me.state.highlightType === HIGHLIGHT_CHILDREN) {
-        // Pre-compute graph of children - TODO: maybe we could cache that
+        // The children graph is rebuilt from the filtered rows on every highlight redraw.
         me.props.rows_filtered.forEach((dp) => {
           if (dp.from_uid !== null) {
             if (childrenLookup[dp.from_uid] === undefined) {

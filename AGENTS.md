@@ -8,8 +8,8 @@ PyPI as `hiplot-plus`; the import
 package stays `hiplot`.
 
 This file is the contributor instructions for coding agents. CLAUDE.md imports
-it. It derives from forge's AGENTS.md: the project-specific sections are
-rewritten for HiPlot, and the working rules travel unchanged.
+it. It follows the structure of forge's AGENTS.md: the project-specific sections
+are written for HiPlot, and the working rules are linked from forge.
 
 ## What makes HiPlot special?
 
@@ -36,20 +36,6 @@ Presentation is part of the product: colorblind-safe palettes, a legend for
 what color means, density instead of overplotting, readable axes, light and
 dark themes that both look designed. A plot that works but misleads or reads
 like slop does not land.
-
-## A note from the maintainer
-
-I like broad, general solutions — but never at the cost of design,
-performance, or flexibility. Write structure, not quick fixes. Never implement
-"for simplicity" or "defensively"; handle what the spec requires and fail
-loudly otherwise. Use the existing, correct tool instead of hand-rolling one.
-Never assume data shape or content — verify. No fragile systems: no reliance
-on undefined ordering, and every field is identifiable at every point in the
-program.
-
-Treat the rest of this document as good defaults, not hard rules. If a rule
-here fights the task in front of you, say so loudly and get sign-off before
-breaking it.
 
 ## A small glossary
 
@@ -114,19 +100,23 @@ Python runs through `uv`, the frontend through Bun. Never invoke `pip`, bare
 | Lint | `uv run ruff check .` · `bun run biome check --error-on-warnings .` |
 | Types | `uv run mypy .` · `bun run typecheck` |
 | All commit-stage gates | `uv run pre-commit run --all-files` |
-| Push-stage gate | `bash tools/stack_coverage_gate.sh` (needs `origin/main`; override with `DIFF_COVER_COMPARE_BRANCH=main`) |
+| All push-stage gates | `uv run pre-commit run --hook-stage pre-push --all-files` |
+| Coverage gate alone | `bash tools/stack_coverage_gate.sh` (needs `origin/main`; override with `DIFF_COVER_COMPARE_BRANCH=main`) |
 | Rendering benchmark | `uv run python bench/make_experiments.py --out <dir>` then `node bench/run.ts --dir <dir>` |
 | Package | `bun run build && uv build` |
 
-Fast gates block commits: hygiene, `ruff format`, `ruff check`,
-`mypy --strict`, Biome, `tsc` (strict). Slow gates block pushes: pytest,
-`bun test` and the Playwright suite against an instrumented bundle, merged
-into one LCOV report, plus diff-cover requiring **≥90% coverage on changed
-lines** across Python and TypeScript. Playwright and combined diff coverage
-run locally and before pushes only. Hosted CI runs lint, types, Python and Bun
-unit tests, builds, compatibility checks, package installs and docs; it does
-not install or run browsers. Write code that passes on the first run instead
-of iterating against the gates.
+Hygiene, `no-todo`, gitleaks and Semgrep hooks come from forge at the commit
+pinned in `.pre-commit-config.yaml`; gitleaks and Semgrep must be on PATH.
+Fast gates block commits: hygiene, `no-todo`, `ruff format`, `ruff check`,
+`mypy --strict`, Biome, `tsc` (strict), `cargo fmt`, `cargo clippy`. Slow
+gates block pushes: gitleaks, Semgrep, pytest, `bun test` and the Playwright
+suite against an instrumented bundle, merged into one LCOV report, plus
+diff-cover requiring **≥90% coverage on changed lines** across Python and
+TypeScript. Playwright and combined diff coverage run locally and before
+pushes only. Hosted CI runs lint, types, Python and Bun unit tests, forge's
+hooks, builds, compatibility checks, package installs and docs; it does not
+install or run browsers. Write code that passes on the first run instead of
+iterating against the gates.
 
 ## Where code lives
 
@@ -151,44 +141,21 @@ of iterating against the gates.
 - `tests/` — the Playwright suite; `tests/fixtures.ts` collects coverage.
 - `bench/` — the rendering benchmark (`docs/PERFORMANCE.md` has the numbers).
 - `rust/` — dependency-free WebAssembly kernels for numeric/categorical indexes, exact density marginals and histogram texture packing; frontend development requires Rust 1.88+ and rustup.
-- `tools/` — gate scripts. `repo_hygiene.py` and `coverage_gate.sh` are
-  verbatim from forge; `stack_coverage_gate.sh`, `e2e_coverage.sh` and
-  `merge_lcov.py` with `statement_starts.ts` extend the push gate to Python
-  plus TypeScript; `gates.py` is the registry.
+- `tools/` — gate scripts. `coverage_gate.sh` is verbatim from forge;
+  `stack_coverage_gate.sh`, `e2e_coverage.sh` and `merge_lcov.py` with
+  `statement_starts.ts` extend the push gate to Python plus TypeScript;
+  `gates.py` is the registry.
 - `docs/` — the Sphinx site; `examples/` — notebooks, Streamlit demos, and
   `hptuning/tune.py`, a real GPU hyperparameter search rendered with HiPlot
   (`uv run examples/hptuning/tune.py --out <page> --parquet <trials.parquet>`;
   pass `--from-parquet <trials.parquet>` instead to re-render a page without
   training).
 
-## Verifying
+## Working rules from forge
 
-- A task is done when the gates pass, not when the edit is written. Run the
-  relevant commands and report their real output — never declare success from
-  the diff.
-- Smallest proof first: the tests you touched, then the commit-stage gates.
-- Bug fixes ship with the regression test that would have caught them.
-- Test names state the behavior pinned, not the function called.
+These apply here as written at the pinned forge commit:
 
-## Commits
-
-- Small, complete increments: each commit passes all commit-stage gates and
-  contains one coherent change with its tests. No WIP commits, no giant final
-  commit.
-- Imperative mood, capitalized subject, ≤50 chars, no trailing punctuation.
-  Body only when it adds what the subject can't: wrap at 72, blank line after
-  the subject, explain why rather than what.
-
-## Taste
-
-- Guard clauses first; handle edge cases early and exit.
-- Abstract only when there is churn, or when one logical change would
-  otherwise require edits in multiple files. Premature abstraction is a
-  defect.
-- Prefer renaming to explaining. Comments carry constraints the code can't
-  say — invariants, external contracts, non-obvious "why". Never narrate the
-  change you just made or reference the session that produced it.
-- Types exhaustive but non-restrictive: `Iterable` over `list` for
-  parameters, Python 3.12+ syntax.
-- No `try/except` that swallows errors, no dead config knobs, no
-  commented-out code, no debug statements.
+- [A note from the maintainer](https://github.com/poipoi300/forge/blob/1e295c2b47d65a2274388cd154866626ec6f404a/AGENTS.md#a-note-from-the-maintainer)
+- [Verifying](https://github.com/poipoi300/forge/blob/1e295c2b47d65a2274388cd154866626ec6f404a/AGENTS.md#verifying)
+- [Commits](https://github.com/poipoi300/forge/blob/1e295c2b47d65a2274388cd154866626ec6f404a/AGENTS.md#commits)
+- [Taste](https://github.com/poipoi300/forge/blob/1e295c2b47d65a2274388cd154866626ec6f404a/AGENTS.md#taste)

@@ -1,6 +1,7 @@
 # Anti-slop gates. Fast checks block the commit; slow ones block the push.
-# Everything runs locally via `language: system` — no hooks are fetched from
-# GitHub, so this works fully offline after `uv sync` and `bun install`.
+# Hygiene, work-tracking, secret and static-analysis hooks come from forge at a pinned
+# commit (the scan hooks need gitleaks and semgrep on PATH). Project gates are
+# local `language: system` hooks.
 #
 # Install once:  uv run pre-commit install --install-hooks -t pre-commit -t pre-push
 # Run manually:  uv run pre-commit run --all-files
@@ -14,72 +15,26 @@ default_install_hook_types: [pre-commit, pre-push]
 exclude: '^(\.venv|node_modules|npm-dist|hiplot/static/built)/'
 
 repos:
-  # Repo hygiene: trivial, dependency-free checks (see tools/repo_hygiene.py
-  # for what each one does).
-  - repo: local
+  - repo: https://github.com/poipoi300/forge
+    rev: 1e295c2b47d65a2274388cd154866626ec6f404a
     hooks:
       - id: trailing-whitespace
-        name: trailing whitespace
-        entry: uv run python tools/repo_hygiene.py trailing-whitespace
-        language: system
-        types: [text]
-        exclude: '\.(md|txt)$'  # keep hard line breaks in prose
-
       - id: end-of-file-fixer
-        name: end of file fixer
-        entry: uv run python tools/repo_hygiene.py end-of-file-fixer
-        language: system
-        types: [text]
-
       - id: check-merge-conflict
-        name: check for merge conflict markers
-        entry: uv run python tools/repo_hygiene.py check-merge-conflict
-        language: system
-        types: [text]
-
       - id: check-case-conflict
-        name: check for case-insensitive filename collisions
-        entry: uv run python tools/repo_hygiene.py check-case-conflict
-        language: system
-        pass_filenames: false
-        always_run: true
-
       - id: check-added-large-files
-        name: check for added large files (>2MB)
-        entry: uv run python tools/repo_hygiene.py check-added-large-files --max-kb=2048
-        language: system
         # The Colab notebooks predate the gate; their rendered outputs are the documentation.
         exclude: '^examples/.*\.ipynb$'
-
       - id: check-yaml
-        name: check yaml syntax
-        entry: uv run python tools/repo_hygiene.py check-yaml
-        language: system
-        types: [yaml]
-
       - id: check-toml
-        name: check toml syntax
-        entry: uv run python tools/repo_hygiene.py check-toml
-        language: system
-        types: [toml]
-
       - id: check-json
-        name: check json syntax
-        entry: uv run python tools/repo_hygiene.py check-json
-        language: system
-        types: [json]
-
       - id: debug-statements
-        name: check for debug statements
-        entry: uv run python tools/repo_hygiene.py debug-statements
-        language: system
-        types: [python]
-
       - id: detect-private-key
-        name: detect private keys
-        entry: uv run python tools/repo_hygiene.py detect-private-key
-        language: system
-        types: [text]
+      - id: no-todo
+      - id: gitleaks
+        stages: [pre-push]
+      - id: semgrep
+        stages: [pre-push]
 
   # Fast, every-commit gates: format then lint then types.
   - repo: local
@@ -131,16 +86,16 @@ repos:
 
   - repo: local
     hooks:
-      - id: rust-fmt
-        name: rustfmt
+      - id: cargo-fmt
+        name: cargo fmt
         entry: cargo fmt --manifest-path rust/Cargo.toml --check
         language: system
         files: '^rust/.*\.(rs|toml)$'
         pass_filenames: false
         require_serial: true
 
-      - id: rust-clippy
-        name: clippy
+      - id: cargo-clippy
+        name: cargo clippy
         entry: cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
         language: system
         files: '^rust/.*\.(rs|toml)$'

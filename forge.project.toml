@@ -66,33 +66,63 @@ stage = "push"
 timeout_s = 1200
 
 [[checks]]
-id = "ruff"
+id = "ruff-format"
+label = "Ruff format"
+argv = ["uv", "run", "--locked", "pre-commit", "run", "ruff-format", "--hook-stage", "pre-commit", "--all-files"]
+stage = "commit"
+
+[[checks]]
+id = "ruff-check"
 label = "Ruff lint"
-argv = ["uv", "run", "ruff", "check", "."]
+argv = ["uv", "run", "--locked", "pre-commit", "run", "ruff-check", "--hook-stage", "pre-commit", "--all-files"]
 stage = "commit"
 
 [[checks]]
 id = "mypy"
 label = "mypy --strict"
-argv = ["uv", "run", "mypy", "."]
+argv = ["uv", "run", "--locked", "pre-commit", "run", "mypy", "--hook-stage", "pre-commit", "--all-files"]
 stage = "commit"
 
 [[checks]]
 id = "biome"
 label = "Biome check"
-argv = ["bun", "run", "biome", "check", "--error-on-warnings", "."]
+argv = ["uv", "run", "--locked", "pre-commit", "run", "biome", "--hook-stage", "pre-commit", "--all-files"]
 stage = "commit"
 
 [[checks]]
 id = "tsc"
 label = "TypeScript (strict)"
-argv = ["bun", "run", "typecheck"]
+argv = ["uv", "run", "--locked", "pre-commit", "run", "tsc", "--hook-stage", "pre-commit", "--all-files"]
 stage = "commit"
 
 [[checks]]
-id = "diff-coverage"
+id = "cargo-fmt"
+label = "cargo fmt"
+argv = ["uv", "run", "--locked", "pre-commit", "run", "cargo-fmt", "--hook-stage", "pre-commit", "--all-files"]
+stage = "commit"
+
+[[checks]]
+id = "cargo-clippy"
+label = "cargo clippy"
+argv = ["uv", "run", "--locked", "pre-commit", "run", "cargo-clippy", "--hook-stage", "pre-commit", "--all-files"]
+stage = "commit"
+
+[[checks]]
+id = "gitleaks"
+label = "Gitleaks (committed secrets)"
+argv = ["uv", "run", "--locked", "pre-commit", "run", "gitleaks", "--hook-stage", "pre-push", "--all-files"]
+stage = "push"
+
+[[checks]]
+id = "semgrep"
+label = "Semgrep (static analysis)"
+argv = ["uv", "run", "--locked", "pre-commit", "run", "semgrep", "--hook-stage", "pre-push", "--all-files"]
+stage = "push"
+
+[[checks]]
+id = "tests-and-diff-coverage"
 label = "Tests + diff coverage (90% of changed lines)"
-argv = ["bash", "tools/stack_coverage_gate.sh"]
+argv = ["uv", "run", "--locked", "pre-commit", "run", "tests-and-diff-coverage", "--hook-stage", "pre-push", "--all-files"]
 stage = "push"
 timeout_s = 1800
 
