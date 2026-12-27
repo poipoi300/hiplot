@@ -43,14 +43,14 @@ repos:
         name: ruff format
         entry: uv run ruff format --force-exclude
         language: system
-        types_or: [python, pyi]
+        types_or: [python, pyi, jupyter]
         require_serial: true
 
       - id: ruff-check
         name: ruff check
         entry: uv run ruff check --force-exclude --fix
         language: system
-        types_or: [python, pyi]
+        types_or: [python, pyi, jupyter]
         require_serial: true
 
       # Types run whole-project (namespace-package layout needs cross-file
